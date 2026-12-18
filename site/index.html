@@ -1,0 +1,2604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delta perpetuals desk</title>
+<style>
+:root{
+  --ground:#0F1E24; --panel:#16303A; --panel-2:#122931; --rule:#254B57;
+  --ink:#DDE9EC; --ink-dim:#A8C2CA; --muted:#7FA0AA;
+  --armed:#E5A63C; --ok:#4FA97F; --stop:#C4574F; --watch:#5B8FB0;
+  --sans: ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --mono: ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--ground);color:var(--ink);font-family:var(--sans);
+  font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased;overflow-x:clip}
+.num,.n{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
+.wrap{max-width:1440px;margin:0 auto;padding:20px 22px 56px}
+@media(max-width:600px){.wrap{padding:14px 12px 40px}}
+.up{color:var(--ok)} .dn{color:var(--stop)}
+
+/* instrument header */
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 24px;
+  padding-bottom:14px;border-bottom:2px solid var(--rule)}
+.sym{font-size:15px;font-weight:600;letter-spacing:.14em;color:var(--ink-dim)}
+.desc{font-size:12px;color:var(--muted);max-width:36ch}
+.spot{font-family:var(--mono);font-size:38px;font-weight:600;line-height:1}
+.chip{font-size:13px;color:var(--muted)}
+.chip b{font-family:var(--mono);color:var(--ink);font-weight:600}
+.clock{margin-left:auto;text-align:right}
+.phase{font-size:20px;font-weight:600}
+.phase.live{color:var(--ok)} .phase.poll{color:var(--armed)} .phase.down{color:var(--stop)}
+.perm{font-size:13px;color:var(--muted);max-width:46ch}
+#pulse{height:2px;background:var(--rule);position:relative;overflow:hidden}
+#pulse i{position:absolute;inset:0 100% 0 0;background:var(--ok);transition:right .45s linear}
+@media (prefers-reduced-motion:reduce){#pulse i{transition:none}}
+
+/* watchlist */
+.watch{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:18px 0 4px}
+.card{background:var(--panel-2);border:1px solid var(--rule);border-top:3px solid var(--rule);
+  padding:11px 13px;cursor:pointer;text-align:left;color:inherit;font:inherit;width:100%}
+.card:focus-visible{outline:2px solid var(--watch);outline-offset:2px}
+.card.on{border-top-color:var(--watch);background:var(--panel)}
+.card .ct{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;letter-spacing:.08em;color:var(--ink-dim)}
+.card .cp{font-family:var(--mono);font-size:24px;font-weight:600;margin:2px 0;transition:color .6s}
+.card .cp.fu{color:var(--ok)} .card .cp.fd{color:var(--stop)}
+.card .cm{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)}
+.card .cm b{font-family:var(--mono);font-weight:600;color:var(--ink-dim)}
+
+/* diagnostic strip */
+.strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:1px;background:var(--rule);border:1px solid var(--rule);margin:16px 0 20px}
+.cell{background:var(--panel-2);padding:11px 13px;border-left:3px solid var(--muted)}
+.cell .k{font-size:12px;color:var(--muted)}
+.cell .v{font-family:var(--mono);font-size:21px;font-weight:600;margin:1px 0 2px}
+.cell .b{font-size:12px;font-weight:600}
+.cell .d{font-size:11px;color:var(--muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.g-ok{border-left-color:var(--ok)}    .g-ok .b{color:var(--ok)}
+.g-warn{border-left-color:var(--armed)} .g-warn .b{color:var(--armed)}
+.g-bad{border-left-color:var(--stop)} .g-bad .b{color:var(--stop)}
+.g-neutral{border-left-color:var(--watch)} .g-neutral .b{color:var(--watch)}
+
+.cols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px}
+@media(max-width:960px){.cols{grid-template-columns:1fr}}
+h2{font-size:13px;font-weight:600;letter-spacing:.09em;color:var(--muted);
+  margin:0 0 9px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+section{margin-top:22px}
+.cols section{margin-top:0}
+
+/* activation board */
+.sig{border:1px solid var(--rule);border-left-width:4px;background:var(--panel-2);margin-bottom:8px}
+.sig>summary{padding:11px 13px;cursor:pointer;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;list-style:none}
+.sig>summary::-webkit-details-marker{display:none}
+.sig>summary:focus-visible{outline:2px solid var(--watch);outline-offset:-2px}
+.sig .name{font-weight:600}
+.sig .fam{font-size:12px;color:var(--muted)}
+.sig .side{font-size:12px;font-weight:700}
+.sig .state{margin-left:auto;font-size:12px;font-weight:700;letter-spacing:.06em}
+.sig .score{font-family:var(--mono);font-size:13px;color:var(--muted);min-width:38px;text-align:right}
+.sig .body{padding:11px 13px 13px;font-size:13px;border-top:1px solid var(--rule)}
+.sig ul{margin:5px 0 9px;padding-left:17px}
+.sig li{margin:2px 0}
+.legs{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:7px;margin:8px 0}
+.leg{background:var(--panel);border:1px solid var(--rule);padding:6px 9px}
+.leg .lk{font-size:11px;color:var(--muted)}
+.leg .lv{font-family:var(--mono);font-size:16px;font-weight:600}
+.s-ARMED{border-left-color:var(--armed)}      .s-ARMED .state{color:var(--armed)}
+.s-WATCH{border-left-color:var(--watch)}      .s-WATCH .state{color:var(--watch)}
+.s-STAND_DOWN{border-left-color:var(--rule)}  .s-STAND_DOWN .state{color:var(--muted)}
+.s-BLOCKED{border-left-color:var(--stop)}     .s-BLOCKED .state{color:var(--stop)}
+.s-STAND_DOWN,.s-BLOCKED{opacity:.72}
+
+/* levels */
+.levels{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--rule);border:1px solid var(--rule);margin-bottom:20px}
+.lvl{background:var(--panel-2);padding:9px 12px}
+.lvl .k{font-size:11px;color:var(--muted)}
+.lvl .v{font-family:var(--mono);font-size:18px;font-weight:600;overflow-wrap:anywhere}
+
+/* chart */
+.chart{border:1px solid var(--rule);background:var(--panel-2);padding:10px}
+#svg{display:block;width:100%;height:220px}
+.cfoot{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:11px;color:var(--muted);margin-top:6px}
+.sw{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:5px}
+
+/* tables and controls */
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;color:var(--muted);font-weight:600;padding:6px 9px;border-bottom:1px solid var(--rule);white-space:nowrap}
+th[data-k]{cursor:pointer}
+th[data-k]:hover{color:var(--ink)}
+td{padding:8px 9px;border-bottom:1px solid var(--rule);white-space:nowrap}
+td.n,th.n{text-align:right}
+#mkt tbody tr{cursor:pointer}
+#mkt tbody tr:hover{background:var(--panel-2)}
+#mkt tbody tr.on{background:var(--panel)}
+td.nm{color:var(--muted);white-space:normal;min-width:160px}
+@media(max-width:700px){.hide-s{display:none}}
+.star{background:none;border:0;color:var(--muted);font-size:17px;cursor:pointer;padding:0 6px 0 0;line-height:1;min-width:24px;min-height:24px}
+.star.on{color:var(--armed)}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+input,select,button.btn{font:inherit;font-size:16px;color:var(--ink);background:var(--panel-2);
+  border:1px solid var(--rule);padding:8px 10px;min-height:42px;border-radius:0}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--watch);outline-offset:1px}
+input[type=search]{flex:1 1 220px}
+.seg{display:flex;flex-wrap:wrap;gap:0}
+.seg button{font:inherit;font-size:13px;color:var(--muted);background:var(--panel-2);border:1px solid var(--rule);
+  padding:8px 12px;min-height:42px;cursor:pointer;margin-left:-1px}
+.seg button.on{color:var(--ink);background:var(--panel);border-color:var(--watch);position:relative}
+button.btn{cursor:pointer;background:var(--panel)}
+button.btn:hover{border-color:var(--watch)}
+.pform{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
+.pform label{font-size:11px;color:var(--muted);display:grid;gap:3px}
+.pform input,.pform select{width:100%}
+.trig{font-size:12px;padding:2px 0;white-space:normal}
+.t-CRITICAL{color:var(--stop);font-weight:600}
+.t-WARN{color:var(--armed)}
+.t-INFO{color:var(--ink-dim)}
+.rm{background:none;border:1px solid var(--rule);color:var(--muted);cursor:pointer;font:inherit;font-size:12px;padding:4px 8px}
+.empty{color:var(--muted);font-size:13px;padding:14px 0}
+.banner{border:1px solid var(--stop);border-left-width:4px;background:rgba(196,87,79,.12);padding:11px 13px;margin-top:16px;font-size:13px}
+.banner.info{border-color:var(--armed);background:rgba(229,166,60,.10)}
+.count{font-size:12px;color:var(--muted)}
+/* Rule Desk tabs */
+.tabs{display:flex;align-items:flex-end;gap:0;overflow-x:auto;margin:16px 0 0;border-bottom:1px solid var(--rule)}
+.tabs button{font:inherit;font-size:14px;color:var(--muted);background:none;border:0;border-bottom:3px solid transparent;
+  padding:10px 14px;min-height:44px;cursor:pointer;white-space:nowrap}
+.tabs button:hover{color:var(--ink)}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--watch)}
+.deskstate{margin-left:auto;font-size:13px;color:var(--muted);padding:0 4px 11px 14px;white-space:nowrap}
+.deskstate b{font-family:var(--mono);font-weight:600}
+.split{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:20px}
+.split.r{grid-template-columns:minmax(0,1fr) minmax(0,380px)}
+.split.h{grid-template-columns:1fr 1fr}
+@media(max-width:960px){.split,.split.r,.split.h{grid-template-columns:1fr}}
+.box{border:1px solid var(--rule);background:var(--panel-2);padding:12px 13px;margin-bottom:14px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);margin-bottom:14px}
+.stat{background:var(--panel-2);padding:9px 12px}
+.stat .k{font-size:11px;color:var(--muted)}
+.stat .v{font-family:var(--mono);font-size:18px;font-weight:600}
+.slist{display:grid;gap:8px}
+.scard{text-align:left;font:inherit;color:inherit;background:var(--panel-2);border:1px solid var(--rule);border-left:4px solid var(--rule);
+  padding:10px 12px;cursor:pointer;width:100%}
+.scard:hover{border-color:var(--watch)}
+.scard.on{border-left-color:var(--watch);background:var(--panel)}
+.scard .t{font-weight:600}
+.scard .m{font-size:12px;color:var(--muted);margin-top:2px}
+.scard .r{font-family:var(--mono);font-size:12px;margin-top:5px;display:flex;gap:12px;flex-wrap:wrap}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:13px;margin-top:10px}
+@media(max-width:600px){.rules{grid-template-columns:1fr}}
+.rules ul{margin:4px 0 0;padding-left:17px}
+.rules li{margin:2px 0}
+.lab{font-size:11px;font-weight:700;letter-spacing:.06em}
+.lab.in{color:var(--ok)} .lab.out{color:var(--stop)}
+.gsvg{display:block;width:100%;height:200px}
+.gsvg.s{height:140px}
+.msg{border:1px solid var(--rule);background:var(--panel);padding:8px 10px;font-size:13px;margin-top:8px}
+.msg.bad{border-color:var(--stop)} .msg.good{border-color:var(--ok)}
+.chat{max-height:48vh;min-height:220px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.bub{max-width:90%;padding:8px 11px;font-size:13px;white-space:pre-wrap;border:1px solid var(--rule);background:var(--panel-2);align-self:flex-start}
+.bub.me{align-self:flex-end;background:var(--panel)}
+textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--panel-2);border:1px solid var(--rule);padding:8px 10px;
+  width:100%;min-height:84px;resize:vertical;border-radius:0}
+textarea:focus-visible{outline:2px solid var(--watch);outline-offset:1px}
+.bar{height:6px;background:var(--panel);margin-top:5px}
+.bar i{display:block;height:6px;background:var(--ok)}
+.bar i.w{background:var(--armed)} .bar i.x{background:var(--stop)}
+.lrow{padding:8px 0;border-bottom:1px solid var(--rule);font-size:12px}
+.lrow .lt{display:flex;justify-content:space-between;gap:8px;color:var(--ink-dim)}
+.lrow .lt b{font-family:var(--mono);font-weight:600}
+.field{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule)}
+.field label{font-size:14px}
+.field input{width:140px;text-align:right}
+.field .help{grid-column:1/-1;font-size:12px;color:var(--muted)}
+.pill{padding:9px;text-align:center;font-weight:700;letter-spacing:.06em;font-size:13px;margin-top:10px}
+.pill.armed{background:rgba(79,169,127,.15);color:var(--ok)}
+.pill.halted{background:rgba(196,87,79,.18);color:var(--stop)}
+button.btn.buy{border-color:var(--ok);color:var(--ok)}
+button.btn.sell{border-color:var(--stop);color:var(--stop)}
+button.btn.warn{border-color:var(--armed);color:var(--armed)}
+button.btn:disabled{opacity:.4;cursor:not-allowed}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btnrow .btn{flex:1 1 120px}
+.note{font-size:12px;color:var(--muted);margin-top:6px}
+.tag-d{color:var(--armed)}
+footer{margin-top:26px;padding-top:12px;border-top:1px solid var(--rule);font-size:12px;color:var(--muted)}
+/* Analysis tabs */
+.tabs .sep{width:1px;align-self:stretch;margin:10px 4px;background:var(--rule);flex:none}
+.anbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 6px}
+.anbar .k{font-size:12px;letter-spacing:.1em;color:var(--muted)}
+.anbar button.sy{font:inherit;font-family:var(--mono);font-size:13px;font-weight:600;color:var(--ink-dim);background:var(--panel-2);
+  border:1px solid var(--rule);padding:7px 11px;min-height:38px;cursor:pointer}
+.anbar button.sy.on{background:#1E3FA8;border-color:#3D63D6;color:#fff}
+.anbar input{font:inherit;font-size:16px;color:var(--ink);background:var(--panel-2);border:1px solid var(--rule);padding:7px 9px;width:170px}
+.an-note{font-size:12px;color:var(--muted);margin:2px 0 10px}
+.tfrow{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.tfrow button{font:inherit;font-family:var(--mono);font-size:12px;color:var(--muted);background:none;border:1px solid var(--rule);
+  padding:6px 11px;min-height:34px;cursor:pointer}
+.tfrow button.on{color:var(--ink);border-color:var(--watch);box-shadow:inset 0 0 0 1px var(--watch)}
+.tfrow .lbl{font-size:12px;color:var(--muted);align-self:center;margin-right:4px}
+.sumbox{border:1px solid var(--rule);background:var(--panel-2);padding:13px 16px;margin:12px 0 14px}
+.sumbox .a{font-size:16px} .sumbox .b{font-size:15px;margin-top:4px}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.ov{width:100%;border-collapse:collapse;font-size:14px}
+table.ov th{font-size:11px;letter-spacing:.1em;color:var(--muted);font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--rule);white-space:nowrap}
+table.ov td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:middle}
+table.ov td.m{font-family:var(--mono);font-size:13px}
+table.ov tr.sel td{background:rgba(91,143,176,.08)}
+.dirbar{position:relative;width:110px;height:4px;background:linear-gradient(90deg,var(--stop),#4b5a61 50%,var(--ok));display:inline-block;vertical-align:middle;margin-right:10px}
+.dirbar i{position:absolute;top:-6px;width:2px;height:16px;background:#cfe;margin-left:-1px}
+.chr{font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--muted)}
+.chr.tr{color:#4FC3D9} .chr.sw{color:var(--armed)}
+.prose{font-size:13px;color:var(--ink-dim);margin-top:14px} .prose p{margin:6px 0}
+.prose .sm{font-size:12px;color:var(--muted);font-style:italic}
+.tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.tcard{background:var(--panel-2);border:1px solid var(--rule);padding:14px 16px;position:relative}
+.tcard:before{content:"";position:absolute;left:16px;top:0;width:34px;height:2px;background:#4FC3D9}
+.tcard .k{font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted)}
+.tcard .v{font-family:var(--mono);font-size:24px;font-weight:600;margin:6px 0 4px;word-break:break-word}
+.tcard .s{font-size:12px;font-weight:700;letter-spacing:.04em}
+.tcard .d{font-size:12px;color:var(--muted);margin-top:3px}
+.s-up{color:var(--ok)} .s-dn{color:var(--stop)} .s-hi{color:var(--armed)} .s-tr{color:#4FC3D9} .s-mu{color:var(--muted)}
+.pivots{border:1px solid var(--rule);background:var(--panel-2);padding:12px 14px;margin-top:14px}
+.pivots .k{font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);margin-bottom:8px}
+.pv{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+@media(max-width:700px){.pv{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.pv div{border:1px solid var(--rule);padding:8px 4px;text-align:center}
+.pv div.p{border-color:#3D63D6}
+.pv small{display:block;font-family:var(--mono);font-size:10px;color:var(--muted)}
+.pv b{font-family:var(--mono);font-size:14px}
+.chtools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
+.chtools button{font:inherit;font-family:var(--mono);font-size:12px;color:var(--ink-dim);background:var(--panel-2);border:1px solid var(--rule);padding:5px 10px;min-height:32px;cursor:pointer}
+.chtools .rng{font-family:var(--mono);font-size:12px;color:var(--ink-dim);margin-left:6px}
+.chtools .rt{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.chhelp{font-size:11px;color:var(--muted);margin-bottom:10px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink-dim);margin:4px 0}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+.cpanel{background:#0f2028;border:1px solid var(--rule);margin-bottom:10px;position:relative}
+.cpanel:before{content:"";position:absolute;left:16px;top:0;width:34px;height:2px;background:#4FC3D9}
+.cpanel .ch{font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:var(--muted);padding:9px 16px 0;min-height:24px}
+.cpanel .ch b{color:var(--ink-dim);font-weight:600;letter-spacing:0;margin-left:8px}
+.cpanel canvas{display:block;width:100%;touch-action:pan-y;cursor:grab}
+.ovt{display:flex;flex-wrap:wrap;gap:5px;padding:6px 14px 0}
+.ovt button{font:inherit;font-family:var(--mono);font-size:11px;color:var(--muted);background:none;border:1px solid var(--rule);padding:3px 8px;cursor:pointer}
+.ovt button i{display:inline-block;width:9px;height:9px;margin-right:5px;vertical-align:-1px;border:1px solid var(--muted)}
+.ovt button.on{color:var(--ink)} 
+table.fib td,table.fib th{padding:7px 10px}
+table.fib tr.here td{background:rgba(229,166,60,.12)}
+.qchips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.qchips button{font:inherit;font-size:13px;color:var(--ink-dim);background:var(--panel-2);border:1px solid var(--rule);padding:6px 10px;cursor:pointer;min-height:36px}
+.askrow{display:flex;gap:8px} .askrow input{flex:1;font:inherit;font-size:16px;color:var(--ink);background:var(--panel-2);border:1px solid var(--rule);padding:9px 10px}
+.qa{border-bottom:1px solid var(--rule);padding:12px 0}
+.qa .q{font-weight:600;margin-bottom:4px}
+.qa .a{font-size:14px;color:var(--ink-dim)} .qa .a p{margin:4px 0} .qa .a ul{margin:4px 0;padding-left:18px}
+select.an{font:inherit;font-size:15px;color:var(--ink);background:var(--panel-2);border:1px solid var(--rule);padding:7px 9px;max-width:100%}
+.flag{color:var(--armed);font-weight:700}
+h3.sub{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-dim);margin:22px 0 8px;font-weight:600}
+button.lnk{font:inherit;color:var(--ink);background:none;border:0;padding:0;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
+.prose.sm p{font-size:12px;color:var(--muted)}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="sym" id="sym">BTCUSD</div>
+      <div class="desc" id="desc">Connecting to Delta Exchange India</div>
+    </div>
+    <div class="spot" id="spot">—</div>
+    <div class="chip">Index <b id="h-idx">—</b></div>
+    <div class="chip">24h <b id="h-chg">—</b></div>
+    <div class="chip">Funding <b id="h-fund">—</b></div>
+    <div class="chip">Basis <b id="h-basis">—</b></div>
+    <div class="chip">Open interest <b id="h-oi">—</b></div>
+    <div class="chip">24h turnover <b id="h-turn">—</b></div>
+    <div class="clock">
+      <div class="phase" id="phase">Connecting</div>
+      <div class="perm" id="perm">Opening the live feed</div>
+    </div>
+  </header>
+  <div id="pulse"><i></i></div>
+  <div id="banner"></div>
+
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <button type="button" data-tab="desk">Board</button>
+    <button type="button" data-tab="overview">Overview</button>
+    <button type="button" data-tab="technicals">Technicals</button>
+    <button type="button" data-tab="fib">Fibonacci</button>
+    <button type="button" data-tab="charts">Charts</button>
+    <button type="button" data-tab="history">History</button>
+    <button type="button" data-tab="signal">Signal test</button>
+    <button type="button" data-tab="ask">Ask</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button type="button" data-tab="library">Strategy library</button>
+    <button type="button" data-tab="builder">Strategy builder</button>
+    <button type="button" data-tab="risk">Capital &amp; guardrails</button>
+    <button type="button" data-tab="paper">Paper terminal</button>
+    <button type="button" data-tab="journal">Journal</button>
+    <span class="deskstate" id="deskstate"></span>
+  </nav>
+
+  <div class="tab" id="tab-desk">
+
+  <div class="watch" id="watch"></div>
+  <div class="strip" id="strip"></div>
+
+  <div class="cols">
+    <section>
+      <h2>Activation board · <span id="sig-sym">BTCUSD</span> · 1 hour candles</h2>
+      <div id="signals"><div class="empty">Loading candle history</div></div>
+    </section>
+    <section>
+      <h2>Levels</h2>
+      <div class="levels" id="levels"></div>
+      <h2>Last 72 hours</h2>
+      <div class="chart">
+        <svg id="svg" role="img" aria-label="Hourly closing price with 20 and 50 hour averages"></svg>
+        <div class="cfoot">
+          <span><i class="sw" style="background:var(--ink)"></i>Hourly close</span>
+          <span><i class="sw" style="background:var(--armed)"></i>EMA 20</span>
+          <span><i class="sw" style="background:var(--watch)"></i>EMA 50</span>
+          <span id="chart-note"></span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Positions I'm watching</h2>
+    <form class="pform" id="pform" autocomplete="off">
+      <label>Market<input id="p-sym" list="symlist" required placeholder="BTCUSD"></label>
+      <label>Side<select id="p-side"><option value="long">Long</option><option value="short">Short</option></select></label>
+      <label>Entry price<input id="p-entry" type="number" step="any" required inputmode="decimal"></label>
+      <label>Contracts<input id="p-qty" type="number" step="any" required inputmode="decimal"></label>
+      <label>Stop (optional)<input id="p-stop" type="number" step="any" inputmode="decimal"></label>
+      <label>Target (optional)<input id="p-tgt" type="number" step="any" inputmode="decimal"></label>
+      <label>&nbsp;<button class="btn" type="submit">Add position</button></label>
+    </form>
+    <datalist id="symlist"></datalist>
+    <div id="positions"></div>
+  </section>
+
+  <section>
+    <h2>All perpetual markets</h2>
+    <div class="ctrl">
+      <input type="search" id="q" placeholder="Search symbol or name, like silver or ETH" aria-label="Search markets">
+      <div class="seg" id="grp">
+        <button type="button" data-g="all" class="on">All</button>
+        <button type="button" data-g="crypto">Crypto</button>
+        <button type="button" data-g="rwa">Metals and RWA</button>
+        <button type="button" data-g="stock">Stock tokens</button>
+      </div>
+      <span class="count" id="count"></span>
+    </div>
+    <div class="scroll">
+      <table id="mkt">
+        <thead><tr>
+          <th data-k="sym">Market</th>
+          <th class="hide-s">Name</th>
+          <th class="n" data-k="mark">Mark</th>
+          <th class="n" data-k="chg">24h</th>
+          <th class="n" data-k="fund">Funding</th>
+          <th class="n" data-k="basis">Basis</th>
+          <th class="n" data-k="oiUsd">Open interest</th>
+          <th class="n" data-k="turn">24h turnover</th>
+        </tr></thead>
+        <tbody id="mktb"></tbody>
+      </table>
+    </div>
+  </section>
+
+  </div>
+
+  <div class="tab" id="tab-overview" hidden></div>
+  <div class="tab" id="tab-technicals" hidden></div>
+  <div class="tab" id="tab-fib" hidden></div>
+  <div class="tab" id="tab-charts" hidden></div>
+  <div class="tab" id="tab-history" hidden></div>
+  <div class="tab" id="tab-signal" hidden></div>
+  <div class="tab" id="tab-ask" hidden></div>
+  <div class="tab" id="tab-library" hidden></div>
+  <div class="tab" id="tab-builder" hidden></div>
+  <div class="tab" id="tab-risk" hidden></div>
+  <div class="tab" id="tab-paper" hidden></div>
+  <div class="tab" id="tab-journal" hidden></div>
+
+  <footer>
+    <span id="foot-t"></span>
+    Public market data from Delta Exchange India (api.india.delta.exchange and its websocket). No sign-in, no API key.
+    Signals are computed in this page from hourly candles and the live ticker; they are rules, not advice.
+    Positions, paper trades, strategies and guardrails are kept only in this browser. Nothing here is an order and nothing is sent to Delta.
+  </footer>
+</div>
+
+<script>
+{
+const API = "https://api.india.delta.exchange";
+const WSURL = "wss://socket.india.delta.exchange";
+const DEFAULT_PINS = ["BTCUSD", "SILVERUSD", "PAXGUSD", "XAUTUSD"];
+const MIN_BARS = 220;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const f = x => { const n = parseFloat(x); return Number.isFinite(n) ? n : null; };
+function load(k, d){ try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch(e){ return d; } }
+function save(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+
+// ---------- state ----------
+const T = new Map();          // symbol -> normalised ticker
+const P = new Map();          // symbol -> {interval}
+let pins = load("dd.pins", DEFAULT_PINS);
+let sel = load("dd.sel", "BTCUSD");
+let positions = load("dd.pos", []);
+let candles = [], candleSym = null, candleErr = null, candleAt = 0;
+let signals = [], ind = null;
+let grp = "all", query = "", sortK = "turn", sortDir = -1;
+const feed = { ws: "connecting", rest: "pending", last: 0, wsLast: 0, restLast: 0, wsAll: false };
+const prevMark = {};
+
+// ---------- formatting ----------
+function decs(sym){
+  const t = T.get(sym); const tick = t && t.tick;
+  if (tick && tick > 0) return Math.min(8, Math.max(0, Math.round(-Math.log10(tick) + 0.4)));
+  const m = t && t.mark; if (!m) return 2;
+  return m >= 1000 ? 1 : m >= 1 ? 3 : 5;
+}
+const fmt = (v, d = 2) => v === null || v === undefined || !Number.isFinite(v) ? "—"
+  : Number(v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d});
+const px = (sym, v) => fmt(v, decs(sym));
+const pct = (v, d = 2, sign = true) => v === null || v === undefined || !Number.isFinite(v) ? "—"
+  : (sign && v > 0 ? "+" : "") + fmt(v, d) + "%";
+function usd(v){
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const a = Math.abs(v), s = v < 0 ? "-" : "";
+  if (a >= 1e9) return s + "$" + fmt(a/1e9, 2) + "B";
+  if (a >= 1e6) return s + "$" + fmt(a/1e6, 2) + "M";
+  if (a >= 1e3) return s + "$" + fmt(a/1e3, 1) + "K";
+  return s + "$" + fmt(a, 0);
+}
+const cls = v => v > 0 ? "up" : v < 0 ? "dn" : "";
+const ago = ms => { const s = Math.round((Date.now() - ms)/1000); return s < 60 ? s + "s ago" : Math.round(s/60) + " min ago"; };
+
+// ---------- ticker ingest ----------
+function norm(t){
+  const q = t.quotes || {};
+  return {
+    sym: t.symbol, desc: t.description, top: t.top_tag, tags: t.tags,
+    mark: f(t.mark_price), close: f(t.close), spot: f(t.spot_price), chg: f(t.mark_change_24h),
+    ltpChg: f(t.ltp_change_24h), high: f(t.high), low: f(t.low), open: f(t.open),
+    mh: f(t.mark_high_24h), ml: f(t.mark_low_24h), fund: f(t.funding_rate),
+    oiUsd: f(t.oi_value_usd), oiCh6: f(t.oi_change_usd_6h), turn: f(t.turnover_usd),
+    bid: f(q.best_bid), ask: f(q.best_ask), tick: f(t.tick_size), cv: f(t.contract_value),
+    lev: f(t.leverage), bandLo: f(t.price_band && t.price_band.lower_limit),
+    bandHi: f(t.price_band && t.price_band.upper_limit), status: t.product_trading_status,
+    ct: t.contract_type, und: t.underlying_asset_symbol
+  };
+}
+function ingest(raw, src){
+  if (!raw || !raw.symbol) return;
+  if (raw.contract_type && raw.contract_type !== "perpetual_futures") return;
+  const n = norm(raw), o = T.get(n.sym) || {};
+  for (const k in n) if (n[k] === null || n[k] === undefined) delete n[k];
+  const m = Object.assign({}, o, n);
+  m.basis = m.mark && m.spot ? (m.mark - m.spot) / m.spot * 100 : null;
+  m.spread = m.bid && m.ask && m.ask >= m.bid ? (m.ask - m.bid) / ((m.ask + m.bid)/2) * 100 : null;
+  m.at = Date.now(); m.src = src;
+  T.set(n.sym, m);
+}
+function interval(sym){ const p = P.get(sym); return p && p.interval ? p.interval : 28800; }
+function fundAnn(t){ return t && t.fund !== undefined && t.fund !== null ? t.fund * (365*86400/interval(t.sym)) : null; }
+function fundLbl(sym){ const h = interval(sym)/3600; return "per " + (Number.isInteger(h) ? h : fmt(h,1)) + "h" + (P.has(sym) ? "" : " (assumed)"); }
+
+// ---------- REST ----------
+async function getJSON(path){
+  const r = await fetch(API + path, {cache: "no-store"});
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  if (j.success === false) throw new Error("API refused the request");
+  return j.result;
+}
+async function pollTickers(){
+  try {
+    const r = await getJSON("/v2/tickers?contract_types=perpetual_futures");
+    r.forEach(t => ingest(t, "rest"));
+    feed.rest = "ok"; feed.restLast = feed.last = Date.now();
+    if (!$("symlist").children.length) fillDatalist();
+    if (feed.wsAll && ws && ws.readyState === 1) subscribe();
+  } catch(e){
+    feed.rest = feed.rest === "ok" ? "error" : "blocked";
+    if (!feed.wsAll && ws && ws.readyState === 1) subscribe();
+  }
+  dirty.all = true;
+}
+async function loadProducts(){
+  try {
+    const r = await getJSON("/v2/products?contract_types=perpetual_futures&states=live&page_size=500");
+    r.forEach(p => { const iv = f(p.product_specs && p.product_specs.rate_exchange_interval); if (iv) P.set(p.symbol, {interval: iv}); });
+  } catch(e){}
+}
+async function loadCandles(sym){
+  const end = Math.floor(Date.now()/1000), start = end - 330*3600;
+  try {
+    const r = await getJSON(`/v2/history/candles?resolution=1h&symbol=${encodeURIComponent(sym)}&start=${start}&end=${end}`);
+    if (sym !== sel) return;
+    candles = r.map(c => ({t: +c.time, o: +c.open, h: +c.high, l: +c.low, c: +c.close, v: +c.volume}))
+      .filter(c => Number.isFinite(c.c) && Number.isFinite(c.t)).sort((a, b) => a.t - b.t);
+    candleErr = null;
+  } catch(e){
+    if (sym !== sel) return;
+    candles = []; candleErr = e.message || "request failed";
+  }
+  candleSym = sym; candleAt = Date.now();
+  compute(); dirty.all = true; lastSig = 0;
+}
+
+// ---------- websocket ----------
+let ws = null, hb = null, retry = 0, subscribed = [];
+function wantSyms(){
+  if (feed.rest !== "ok") return ["all"];
+  const s = new Set([...pins, sel, ...positions.map(p => p.sym), ...paper.map(p => p.sym), ticket.sym]);
+  return [...s].filter(x => T.has(x));
+}
+function subscribe(){
+  if (!ws || ws.readyState !== 1) return;
+  const want = wantSyms();
+  if (want.join() === subscribed.join()) return;
+  if (subscribed.length) ws.send(JSON.stringify({type: "unsubscribe", payload: {channels: [{name: "v2/ticker"}]}}));
+  if (want.length) ws.send(JSON.stringify({type: "subscribe", payload: {channels: [{name: "v2/ticker", symbols: want}]}}));
+  subscribed = want; feed.wsAll = want[0] === "all";
+}
+function beat(){ clearTimeout(hb); hb = setTimeout(() => { try { ws.close(); } catch(e){} }, 40000); }
+function connect(){
+  feed.ws = retry ? "reconnecting" : "connecting"; dirty.all = true;
+  try { ws = new WebSocket(WSURL); } catch(e){ feed.ws = "failed"; return later(); }
+  ws.onopen = () => {
+    retry = 0; feed.ws = "open"; subscribed = [];
+    ws.send(JSON.stringify({type: "enable_heartbeat"}));
+    subscribe(); beat(); dirty.all = true;
+  };
+  ws.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch(x){ return; }
+    beat();
+    if (m.type === "v2/ticker"){
+      ingest(m, "ws"); feed.ws = "live"; feed.wsLast = feed.last = Date.now(); dirty.live = true;
+    }
+  };
+  ws.onclose = () => { clearTimeout(hb); feed.ws = "reconnecting"; subscribed = []; dirty.all = true; later(); };
+  ws.onerror = () => { try { ws.close(); } catch(x){} };
+}
+function later(){ setTimeout(connect, Math.min(30000, 1000 * 2 ** retry++)); }
+
+// ---------- indicators ----------
+function ema(a, n){ const k = 2/(n+1), o = []; let e = null; a.forEach((x, i) => { e = e === null ? x : x*k + e*(1-k); o[i] = i >= n-1 ? e : null; }); return o; }
+function sma(a, n, i){ if (i < n-1) return null; let s = 0; for (let j = i-n+1; j <= i; j++) s += a[j]; return s/n; }
+function sd(a, n, i){ const m = sma(a, n, i); if (m === null) return null; let s = 0; for (let j = i-n+1; j <= i; j++) s += (a[j]-m)**2; return Math.sqrt(s/n); }
+function rsi(a, n){
+  const o = []; let g = 0, l = 0;
+  for (let i = 1; i < a.length; i++){
+    const d = a[i]-a[i-1], up = Math.max(d, 0), dn = Math.max(-d, 0);
+    if (i <= n){ g += up/n; l += dn/n; if (i === n) o[i] = l === 0 ? 100 : 100 - 100/(1 + g/l); }
+    else { g = (g*(n-1) + up)/n; l = (l*(n-1) + dn)/n; o[i] = l === 0 ? 100 : 100 - 100/(1 + g/l); }
+  }
+  return o;
+}
+function atr(c, n){
+  let a = null;
+  for (let i = 1; i < c.length; i++){
+    const tr = Math.max(c[i].h - c[i].l, Math.abs(c[i].h - c[i-1].c), Math.abs(c[i].l - c[i-1].c));
+    a = a === null ? tr : (a*(n-1) + tr)/n;
+  }
+  return a;
+}
+function er(a, n, i){ if (i < n) return null; let path = 0; for (let j = i-n+1; j <= i; j++) path += Math.abs(a[j]-a[j-1]); return path ? Math.abs(a[i]-a[i-n])/path : 0; }
+function rv(a, n, i){
+  if (i < n) return null; const r = [];
+  for (let j = i-n+1; j <= i; j++) r.push(Math.log(a[j]/a[j-1]));
+  const m = r.reduce((s, x) => s+x, 0)/n; const v = r.reduce((s, x) => s+(x-m)**2, 0)/(n-1);
+  return Math.sqrt(v) * Math.sqrt(24*365) * 100;
+}
+const pctRank = (arr, x) => arr.length ? arr.filter(v => v <= x).length / arr.length * 100 : null;
+
+// ---------- compute regime + signals ----------
+function compute(){
+  const t = T.get(sel);
+  if (!t){ ind = null; signals = []; return; }
+  const nowS = Date.now()/1000;
+  const closed = candleSym === sel ? candles.filter(c => c.t + 3600 <= nowS) : [];
+  const live = t.close ?? t.mark;
+  const cl = closed.map(c => c.c);
+  const n = cl.length, i = n - 1;
+  const I = { bars: n, live };
+  if (n >= 30){
+    const e20 = ema(cl, 20), e50 = ema(cl, 50), e200 = ema(cl, 200), r2 = rsi(cl, 2), r14 = rsi(cl, 14);
+    I.e20 = e20[i]; I.e50 = e50[i]; I.e200 = e200[i] ?? null; I.rsi2 = r2[i]; I.rsi14 = r14[i];
+    I.atr = atr(closed.slice(-60), 14);
+    I.er = er(cl, 24, i);
+    I.rv = rv(cl, 24, i);
+    const rvs = []; for (let j = 48; j <= i; j++){ const x = rv(cl, 24, j); if (x !== null) rvs.push(x); }
+    I.rvPct = I.rv !== null ? pctRank(rvs, I.rv) : null;
+    const m20 = sma(cl, 20, i), s20 = sd(cl, 20, i);
+    I.bbU = m20 + 2*s20; I.bbL = m20 - 2*s20; I.bbM = m20;
+    const bw = []; for (let j = 19; j <= i; j++){ const m = sma(cl, 20, j), s = sd(cl, 20, j); bw.push(m ? 4*s/m : 0); }
+    const bwRecent = bw.slice(-120);
+    I.bw = bw[bw.length-1];
+    I.squeeze = Math.min(...bw.slice(-11, -1).map(x => pctRank(bwRecent, x)));
+    const vols = closed.map(c => c.v); I.volRatio = sma(vols, 20, i-1) ? vols[i] / sma(vols, 20, i-1) : null;
+    I.sma5 = sma(cl, 5, i);
+    I.close = cl[i];
+    let cross = null; for (let j = i; j > i-24 && j > 50; j--){ if ((e20[j]-e50[j]) * (e20[j-1]-e50[j-1]) < 0){ cross = i-j; break; } }
+    I.crossAgo = cross;
+    I.series = closed.slice(-72).map((c, k, arr) => ({t: c.t, c: c.c, e20: e20[n - arr.length + k], e50: e50[n - arr.length + k]}));
+  }
+  if (t.high !== undefined && t.low !== undefined && t.high > t.low) I.rangePos = (live - t.low) / (t.high - t.low) * 100;
+  ind = I;
+  signals = buildSignals(t, I);
+}
+
+function common(t, I){
+  const b = [];
+  if (candleSym === sel && candleErr) b.push("Hourly history could not be loaded (" + candleErr + "), so no rule can be checked");
+  else if (I.bars < MIN_BARS) b.push(`History not warmed up: ${I.bars} closed hourly candles, rules need ${MIN_BARS}`);
+  if (t.status && t.status !== "operational") b.push("Market status is " + t.status.replace(/_/g, " "));
+  if (t.spread !== null && t.spread !== undefined && t.spread > 0.25) b.push(`Spread is wide at ${fmt(t.spread, 2)}% of price`);
+  if (t.turn !== undefined && t.turn < 100000) b.push(`Thin market: 24h turnover only ${usd(t.turn)}`);
+  return b;
+}
+function grade(conds, blockers){
+  const met = conds.filter(c => c[0]).length, score = Math.round(met / conds.length * 100);
+  const state = blockers.length ? "BLOCKED" : met === conds.length ? "ARMED" : met >= Math.ceil(conds.length/2) ? "WATCH" : "STAND_DOWN";
+  return { score, state, reasons: conds.filter(c => c[0]).map(c => c[1]), missing: conds.filter(c => !c[0]).map(c => c[2] || c[1]) };
+}
+function buildSignals(t, I){
+  const out = [], base = common(t, I), sym = t.sym, P0 = I.live, A = I.atr;
+  const ok = I.e200 !== null && I.e200 !== undefined;
+  const lv = (k, v) => [k, v === null || v === undefined || !Number.isFinite(v) ? "—" : px(sym, v)];
+
+  // 1. EMA 20/50 trend
+  {
+    const long = I.e20 > I.e50, s = long ? 1 : -1;
+    const conds = [
+      [ok && s*(I.close - I.e200) > 0, `Price ${long ? "above" : "below"} the 200-hour EMA`, `Price is on the wrong side of the 200-hour EMA`],
+      [I.er !== null && I.er >= 0.3, `Efficiency ratio ${fmt(I.er,2)} shows a clean trend`, `Efficiency ratio ${fmt(I.er,2)} is below 0.30, the move is choppy`],
+      [s*(I.close - I.e20) > 0, `Last close ${long ? "above" : "below"} the 20-hour EMA`, `Last close is back through the 20-hour EMA`]
+    ];
+    const g = grade(conds, base.slice());
+    out.push({ name: "EMA 20/50 trend", fam: "Trend following", side: long ? "LONG" : "SHORT", ...g, blockers: base,
+      legs: [lv("Entry ref", P0), lv("Stop (EMA 50)", I.e50), lv("Target 3 ATR", P0 + s*3*A), lv("ATR 1h", A)],
+      notes: [I.crossAgo !== null ? `20/50 crossed ${I.crossAgo} hours ago` : "No 20/50 cross in the last 24 hours"],
+      exit: {"Exit": "Close the trade on a 20/50 cross back", "Trail": "Move the stop to 2 ATR behind price once 1.5 ATR in profit"} });
+  }
+  // 2. Connors RSI-2
+  {
+    const long = ok ? I.close > I.e200 : true, s = long ? 1 : -1;
+    const conds = [
+      [ok, `Trend filter: price ${long ? "above" : "below"} the 200-hour EMA, so only ${long ? "longs" : "shorts"}`, "200-hour EMA not available yet"],
+      [long ? I.rsi2 < 10 : I.rsi2 > 90, `RSI(2) at ${fmt(I.rsi2,1)} is ${long ? "below 10" : "above 90"}`, `RSI(2) at ${fmt(I.rsi2,1)} is not ${long ? "below 10" : "above 90"} yet`],
+      [I.er !== null && I.er < 0.5, "Move is not a runaway (efficiency ratio under 0.50)", `Efficiency ratio ${fmt(I.er,2)} says the pullback is running hard`]
+    ];
+    const g = grade(conds, base.slice());
+    out.push({ name: "Connors RSI-2", fam: "Mean reversion", side: long ? "LONG" : "SHORT", ...g, blockers: base,
+      legs: [lv("Entry ref", P0), lv("Exit at SMA 5", I.sma5), lv("Stop 2.5 ATR", P0 - s*2.5*A), ["RSI(2)", fmt(I.rsi2,1)]],
+      notes: [`RSI(14) is ${fmt(I.rsi14,1)}`],
+      exit: {"Exit": `Close when price closes ${long ? "above" : "below"} the 5-hour SMA`, "Stop": "2.5 ATR from entry, or 10 hours without the exit"} });
+  }
+  // 3. Bollinger breakout
+  {
+    const long = I.close >= I.bbM, s = long ? 1 : -1;
+    const conds = [
+      [I.squeeze !== undefined && I.squeeze <= 25, `Bands were squeezed in the last 10 hours (width at ${fmt(I.squeeze,0)}th percentile)`, `No squeeze before this move (width percentile ${fmt(I.squeeze,0)})`],
+      [long ? I.close > I.bbU : I.close < I.bbL, `Close is outside the ${long ? "upper" : "lower"} band`, `Close is inside the bands`],
+      [I.volRatio !== null && I.volRatio >= 1.2, `Volume ${fmt(I.volRatio,1)}x its 20-hour average`, `Volume only ${fmt(I.volRatio,1)}x its 20-hour average`]
+    ];
+    const g = grade(conds, base.slice());
+    out.push({ name: "Bollinger breakout", fam: "Breakout", side: long ? "LONG" : "SHORT", ...g, blockers: base,
+      legs: [lv("Upper band", I.bbU), lv("Middle", I.bbM), lv("Lower band", I.bbL), lv("Stop at middle", I.bbM)],
+      notes: [`Band width ${pct(I.bw*100, 2, false)} of price`],
+      exit: {"Exit": "Close on a close back inside the band past the middle line", "Target": "2 times the band width from the breakout"} });
+  }
+  // 4. Funding carry fade
+  {
+    const fr = t.fund ?? null, long = fr !== null && fr < 0, s = long ? 1 : -1;
+    const conds = [
+      [fr !== null && Math.abs(fr) >= 0.03, `Funding ${pct(fr,4)} ${fundLbl(sym)}: ${long ? "shorts pay longs" : "longs pay shorts"}`, `Funding ${pct(fr,4)} is not stretched (needs 0.03% or more)`],
+      [I.er !== null && I.er < 0.35, "Price is not trending hard against the carry", `Efficiency ratio ${fmt(I.er,2)} says the crowd still has momentum`],
+      [t.basis !== null && t.basis !== undefined && s*t.basis < 0, `Mark sits at a ${long ? "discount" : "premium"} to index`, "Basis does not confirm the crowding"]
+    ];
+    const g = grade(conds, base.filter(x => !/history/i.test(x)));
+    out.push({ name: "Funding carry", fam: "Carry", side: long ? "LONG" : "SHORT", ...g, blockers: base.filter(x => !/history/i.test(x)),
+      legs: [["Funding", pct(fr,4)], ["Annualised", pct(fundAnn(t),1)], lv("Entry ref", P0), lv("Stop 1.5 ATR", Number.isFinite(A) ? P0 - s*1.5*A : null)],
+      notes: ["You collect funding while the crowd stays on the other side. A hard trend can cost more than the funding pays."],
+      exit: {"Exit": "Close when funding falls back under 0.01%", "Stop": "1.5 ATR from entry"} });
+  }
+  // 5. Basis fade
+  {
+    const bs = t.basis ?? null, long = bs !== null && bs < 0;
+    const conds = [
+      [bs !== null && Math.abs(bs) >= 0.25, `Mark is ${pct(bs,3)} from index`, `Basis ${pct(bs,3)} is inside 0.25%`],
+      [t.spread !== null && t.spread !== undefined && t.spread <= 0.1, `Spread is tight at ${fmt(t.spread,3)}%`, `Spread ${fmt(t.spread,3)}% would eat the edge`]
+    ];
+    const g = grade(conds, base.filter(x => !/history/i.test(x)));
+    out.push({ name: "Basis fade", fam: "Relative value", side: long ? "LONG" : "SHORT", ...g, blockers: base.filter(x => !/history/i.test(x)),
+      legs: [lv("Mark", t.mark), lv("Index", t.spot), ["Basis", pct(bs,3)]],
+      notes: ["Bets that the perpetual's price drifts back to its index."],
+      exit: {"Exit": "Close when basis is back within 0.05%", "Stop": "Basis widens to twice the entry gap"} });
+  }
+  const rank = {ARMED: 0, WATCH: 1, STAND_DOWN: 2, BLOCKED: 3};
+  return out.sort((a, b) => rank[a.state] - rank[b.state] || b.score - a.score);
+}
+
+// ---------- rendering ----------
+const dirty = { all: true, live: false };
+
+function renderHeader(){
+  const t = T.get(sel);
+  $("sym").textContent = sel;
+  $("sig-sym").textContent = sel;
+  $("desc").textContent = t ? (t.desc || "") : (T.size ? "Not found among live perpetuals" : "Connecting to Delta Exchange India");
+  if (!t) return;
+  $("spot").textContent = px(sel, t.mark);
+  $("h-idx").textContent = px(sel, t.spot);
+  $("h-chg").innerHTML = `<span class="${cls(t.chg)}">${pct(t.chg)}</span>`;
+  $("h-fund").textContent = `${pct(t.fund, 4)} ${fundLbl(sel)} · ${pct(fundAnn(t), 1)} a year`;
+  $("h-basis").textContent = pct(t.basis, 3);
+  $("h-oi").textContent = usd(t.oiUsd);
+  $("h-turn").textContent = usd(t.turn);
+}
+function renderStatus(){
+  const ph = $("phase"), now = Date.now();
+  const wsFresh = feed.wsLast && now - feed.wsLast < 15000, restFresh = feed.restLast && now - feed.restLast < 20000;
+  if (wsFresh){ ph.textContent = "Live"; ph.className = "phase live"; }
+  else if (restFresh){ ph.textContent = "Polling"; ph.className = "phase poll"; }
+  else if (feed.last){ ph.textContent = "Stale"; ph.className = "phase down"; }
+  else { ph.textContent = feed.rest === "blocked" && feed.ws !== "live" ? "Waiting" : "Connecting"; ph.className = "phase"; }
+  const wsTxt = {live: "websocket streaming", open: "websocket open", connecting: "opening websocket", reconnecting: "websocket reconnecting", failed: "websocket unavailable"}[feed.ws];
+  const restTxt = feed.rest === "ok" ? "market list every 5s" : feed.rest === "blocked" ? "REST blocked by this browser" : feed.rest === "error" ? "REST retrying" : "loading market list";
+  $("perm").textContent = `${wsTxt} · ${restTxt} · ${T.size} markets` + (feed.last ? ` · last tick ${ago(feed.last)}` : "");
+  const age = feed.last ? Math.min(5000, now - feed.last) : 5000;
+  $("pulse").firstChild.style.right = (age / 5000 * 100) + "%";
+  $("pulse").firstChild.style.background = age < 5000 ? "var(--ok)" : "var(--stop)";
+
+  let msg = "";
+  if (!T.size && feed.rest === "blocked" && feed.ws !== "live" && feed.ws !== "open")
+    msg = `<div class="banner"><strong>No data yet.</strong> This browser could not reach Delta Exchange India. Check the internet connection, or open the page in Chrome on a computer. If an office network or ad blocker is in the way, try mobile data.</div>`;
+  else if (candleSym === sel && candleErr)
+    msg = `<div class="banner info"><strong>Prices are live, history is not.</strong> Hourly candles for ${esc(sel)} did not load (${esc(candleErr)}), so the activation board is blocked. It retries every 5 minutes.</div>`;
+  if ($("banner").dataset.m !== msg){ $("banner").innerHTML = msg; $("banner").dataset.m = msg; }
+  $("foot-t").textContent = feed.last ? `Last update ${new Date(feed.last).toLocaleTimeString("en-IN")}. ` : "";
+}
+function renderWatch(){
+  const h = pins.map(s => {
+    const t = T.get(s) || {};
+    const pm = prevMark[s], dir = pm !== undefined && t.mark !== undefined && t.mark !== pm ? (t.mark > pm ? "fu" : "fd") : "";
+    return `<button type="button" class="card ${s === sel ? "on" : ""}" data-s="${esc(s)}">
+      <div class="ct"><span>${esc(s)}</span><span class="${cls(t.chg)}">${pct(t.chg)}</span></div>
+      <div class="cp ${dir}">${px(s, t.mark)}</div>
+      <div class="cm"><span>Index <b>${px(s, t.spot)}</b></span><span>Funding <b>${pct(t.fund,4)}</b></span>
+      <span>OI <b>${usd(t.oiUsd)}</b></span><span>Basis <b>${pct(t.basis,3)}</b></span></div></button>`;
+  }).join("");
+  $("watch").innerHTML = h;
+  pins.forEach(s => { const t = T.get(s); if (t) prevMark[s] = t.mark; });
+}
+function tone(r){ return `<div class="cell ${r.tone}"><div class="k">${r.k}</div><div class="v">${r.v}</div><div class="b">${r.b}</div><div class="d" title="${esc(r.d)}">${esc(r.d)}</div></div>`; }
+function renderStrip(){
+  const t = T.get(sel), I = ind || {};
+  if (!t){ $("strip").innerHTML = ""; return; }
+  const R = [];
+  const fr = t.fund;
+  R.push({k: "Funding " + fundLbl(sel), v: pct(fr, 4),
+    b: fr === undefined ? "UNKNOWN" : fr >= 0.05 ? "CROWDED LONG" : fr <= -0.05 ? "CROWDED SHORT" : Math.abs(fr) < 0.01 ? "NEUTRAL" : fr > 0 ? "LONGS PAY" : "SHORTS PAY",
+    tone: fr === undefined ? "g-neutral" : Math.abs(fr) >= 0.05 ? "g-warn" : "g-ok", d: `${pct(fundAnn(t),1)} annualised`});
+  const bs = t.basis;
+  R.push({k: "Basis to index", v: pct(bs, 3),
+    b: bs === null || bs === undefined ? "UNKNOWN" : Math.abs(bs) >= 0.25 ? "STRETCHED" : Math.abs(bs) < 0.05 ? "FLAT" : bs > 0 ? "PREMIUM" : "DISCOUNT",
+    tone: bs !== null && bs !== undefined && Math.abs(bs) >= 0.25 ? "g-warn" : "g-ok", d: `Mark ${px(sel, t.mark)} vs index ${px(sel, t.spot)}`});
+  R.push({k: "Realised vol 24h", v: I.rv !== undefined && I.rv !== null ? fmt(I.rv, 1) + "%" : "—",
+    b: I.rvPct === undefined || I.rvPct === null ? "UNKNOWN" : I.rvPct >= 80 ? "HIGH" : I.rvPct <= 20 ? "COMPRESSED" : "NORMAL",
+    tone: I.rvPct >= 80 ? "g-warn" : I.rvPct <= 20 ? "g-neutral" : "g-ok", d: I.rvPct !== undefined && I.rvPct !== null ? `${fmt(I.rvPct,0)}th percentile of the last ${Math.round((I.bars||0)/24)} days` : "Needs hourly history"});
+  R.push({k: "Efficiency ratio 24h", v: fmt(I.er, 2),
+    b: I.er === undefined || I.er === null ? "UNKNOWN" : I.er >= 0.4 ? "TRENDING" : I.er <= 0.2 ? "RANGING" : "MIXED",
+    tone: I.er >= 0.4 ? "g-warn" : "g-neutral", d: "1.0 is a straight line, 0 is pure chop"});
+  const tr = I.e200 && I.e20 && I.e50 ? (I.close > I.e200 && I.e20 > I.e50 ? "UP" : I.close < I.e200 && I.e20 < I.e50 ? "DOWN" : "MIXED") : "UNKNOWN";
+  R.push({k: "Trend vs 200h EMA", v: I.e200 ? pct((I.live - I.e200)/I.e200*100, 2) : "—", b: tr,
+    tone: tr === "UP" ? "g-ok" : tr === "DOWN" ? "g-bad" : "g-neutral", d: "EMA 20 vs 50 and price vs 200"});
+  R.push({k: "Position in 24h range", v: I.rangePos !== undefined ? fmt(I.rangePos, 0) + "%" : "—",
+    b: I.rangePos === undefined ? "UNKNOWN" : I.rangePos >= 85 ? "NEAR HIGH" : I.rangePos <= 15 ? "NEAR LOW" : "MID RANGE",
+    tone: I.rangePos >= 85 || I.rangePos <= 15 ? "g-warn" : "g-neutral", d: `Low ${px(sel, t.low)} · high ${px(sel, t.high)}`});
+  const oiP = t.oiCh6 !== undefined && t.oiUsd ? t.oiCh6 / (t.oiUsd - t.oiCh6) * 100 : null;
+  R.push({k: "Open interest 6h", v: pct(oiP, 1),
+    b: oiP === null ? "UNKNOWN" : oiP >= 5 ? "BUILDING" : oiP <= -5 ? "UNWINDING" : "STEADY",
+    tone: oiP === null ? "g-neutral" : Math.abs(oiP) >= 5 ? "g-warn" : "g-ok", d: `${usd(t.oiCh6)} change, ${usd(t.oiUsd)} open`});
+  R.push({k: "Bid-ask spread", v: t.spread !== undefined && t.spread !== null ? fmt(t.spread, 3) + "%" : "—",
+    b: t.spread === undefined || t.spread === null ? "UNKNOWN" : t.spread <= 0.05 ? "TIGHT" : t.spread <= 0.25 ? "OK" : "WIDE",
+    tone: t.spread > 0.25 ? "g-bad" : t.spread <= 0.05 ? "g-ok" : "g-neutral", d: `Bid ${px(sel, t.bid)} · ask ${px(sel, t.ask)}`});
+  $("strip").innerHTML = R.map(tone).join("");
+}
+let openSig = new Set();
+function renderSignals(){
+  if (!T.get(sel)){ $("signals").innerHTML = '<div class="empty">Pick a market to see its rules.</div>'; return; }
+  if (candleSym !== sel){ $("signals").innerHTML = '<div class="empty">Loading hourly candles for ' + esc(sel) + '</div>'; return; }
+  $("signals").innerHTML = signals.map((s, i) => {
+    const key = s.name, isOpen = openSig.has(key) || (!openSig.size && s.state === "ARMED" && i < 2);
+    return `<details class="sig s-${s.state}" data-k="${esc(key)}" ${isOpen ? "open" : ""}>
+      <summary><span class="name">${esc(s.name)}</span><span class="fam">${esc(s.fam)}</span>
+        <span class="side ${s.side === "LONG" ? "up" : "dn"}">${s.side}</span>
+        <span class="score">${s.score}</span><span class="state">${s.state.replace("_", " ")}</span></summary>
+      <div class="body">
+        ${s.blockers.length ? `<div><strong>Blocked because</strong><ul>${s.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>` : ""}
+        ${s.reasons.length ? `<div><strong>Conditions met</strong><ul>${s.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></div>` : ""}
+        ${s.missing.length ? `<div><strong>Still missing</strong><ul>${s.missing.map(r => `<li>${esc(r)}</li>`).join("")}</ul></div>` : ""}
+        <div class="legs">${s.legs.map(([k, v]) => `<div class="leg"><div class="lk">${esc(k)}</div><div class="lv">${esc(v)}</div></div>`).join("")}</div>
+        ${s.notes.filter(Boolean).length ? `<ul>${s.notes.filter(Boolean).map(n => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+        <div style="color:var(--ink-dim)"><strong>Exit plan</strong><ul>${Object.entries(s.exit).map(([k, v]) => `<li>${esc(k)}: ${esc(v)}</li>`).join("")}</ul></div>
+      </div></details>`;
+  }).join("");
+}
+function renderLevels(){
+  const t = T.get(sel), I = ind || {};
+  if (!t){ $("levels").innerHTML = ""; return; }
+  const em = I.rv && t.mark ? t.mark * I.rv/100 / Math.sqrt(365) : null;
+  const rows = [
+    ["24h high", px(sel, t.high)], ["24h low", px(sel, t.low)],
+    ["Mark price", px(sel, t.mark)], ["Index price", px(sel, t.spot)],
+    ["Price band low", px(sel, t.bandLo)], ["Price band high", px(sel, t.bandHi)],
+    ["EMA 20 (1h)", px(sel, I.e20)], ["EMA 50 (1h)", px(sel, I.e50)],
+    ["EMA 200 (1h)", px(sel, I.e200)], ["ATR 14 (1h)", px(sel, I.atr)],
+    ["Bollinger upper", px(sel, I.bbU)], ["Bollinger lower", px(sel, I.bbL)],
+    ["Expected daily move", em ? "±" + px(sel, em) : "—"], ["RSI 14 · RSI 2", `${fmt(I.rsi14,1)} · ${fmt(I.rsi2,1)}`],
+    ["Contract size", t.cv !== undefined ? fmt(t.cv, t.cv < 1 ? 4 : 0) + " " + esc(t.und || "") : "—"], ["Max leverage", t.lev ? fmt(t.lev, 0) + "x" : "—"]
+  ];
+  $("levels").innerHTML = rows.map(([k, v]) => `<div class="lvl"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+}
+function drawChart(){
+  const svg = $("svg"), W = svg.clientWidth || 600, H = 220, I = ind || {};
+  const s = (I.series || []).slice();
+  if (s.length < 2){ svg.innerHTML = `<text x="12" y="24" fill="#7FA0AA" font-size="13">${candleSym === sel ? "No hourly history to draw" : "Loading"}</text>`; return; }
+  const t = T.get(sel), live = t && (t.close ?? t.mark);
+  if (live) s.push({t: s[s.length-1].t + 3600, c: live, e20: null, e50: null, live: true});
+  const vals = s.flatMap(p => [p.c, p.e20, p.e50]).filter(v => v !== null && v !== undefined && Number.isFinite(v));
+  const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.08 || 1;
+  const L = 8, R = 72, X = i => L + i/(s.length-1) * (W - L - R), Y = v => 10 + (hi + pad - v)/(hi - lo + 2*pad) * (H - 30);
+  const path = k => { let d = "", on = false; s.forEach((p, i) => { const v = p[k]; if (v === null || v === undefined){ on = false; return; } d += (on ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1); on = true; }); return d; };
+  const ticks = [hi, (hi+lo)/2, lo].map(v => `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#254B57"/><text x="${W-R+6}" y="${Y(v)+4}" fill="#7FA0AA" font-size="11" font-family="ui-monospace,Menlo,Consolas,monospace">${px(sel, v)}</text>`).join("");
+  const last = s[s.length-1];
+  const day = s.map((p, i) => ({i, d: new Date(p.t*1000)})).filter(o => o.d.getUTCHours() === 0)
+    .map(o => `<line x1="${X(o.i)}" x2="${X(o.i)}" y1="10" y2="${H-20}" stroke="#254B57" stroke-dasharray="2 3"/><text x="${X(o.i)+3}" y="${H-6}" fill="#7FA0AA" font-size="11">${o.d.toLocaleDateString("en-IN", {day: "numeric", month: "short"})}</text>`).join("");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = ticks + day +
+    `<path d="${path("e50")}" fill="none" stroke="#5B8FB0" stroke-width="1.5"/>` +
+    `<path d="${path("e20")}" fill="none" stroke="#E5A63C" stroke-width="1.5"/>` +
+    `<path d="${path("c")}" fill="none" stroke="#DDE9EC" stroke-width="2"/>` +
+    `<circle cx="${X(s.length-1)}" cy="${Y(last.c)}" r="4" fill="#4FA97F"/>`;
+  $("chart-note").textContent = "Dot is the live price";
+}
+function renderPositions(){
+  if (!positions.length){ $("positions").innerHTML = '<div class="empty">Nothing added. Add a position above to watch its live profit and loss against your stop and target. It is kept only in this browser.</div>'; return; }
+  $("positions").innerHTML = `<div class="scroll"><table><thead><tr><th>Market</th><th>Side</th><th class="n">Contracts</th><th class="n">Entry</th><th class="n">Mark</th><th class="n">P&amp;L</th><th class="n">Move</th><th>Triggers</th><th></th></tr></thead><tbody>` +
+    positions.map((p, i) => {
+      const t = T.get(p.sym) || {}, s = p.side === "long" ? 1 : -1, m = t.mark;
+      const cv = t.cv ?? 1, pnl = m !== undefined ? (m - p.entry) * cv * p.qty * s : null, mv = m !== undefined ? (m - p.entry)/p.entry*100*s : null;
+      const tr = [];
+      if (m !== undefined && p.stop && s*(m - p.stop) <= 0) tr.push(["CRITICAL", "Stop is hit, price is through " + px(p.sym, p.stop)]);
+      if (m !== undefined && p.stop && s*(m - p.stop) > 0 && Math.abs(m - p.stop)/m*100 < 0.5) tr.push(["WARN", "Within 0.5% of your stop"]);
+      if (m !== undefined && p.tgt && s*(m - p.tgt) >= 0) tr.push(["INFO", "Target reached at " + px(p.sym, p.tgt)]);
+      if (t.fund !== undefined && s*t.fund >= 0.03) tr.push(["WARN", `You pay ${pct(Math.abs(t.fund),4)} funding ${fundLbl(p.sym)}`]);
+      if (!T.has(p.sym)) tr.push(["WARN", "No live price for this symbol"]);
+      return `<tr><td>${esc(p.sym)}</td><td class="${s > 0 ? "up" : "dn"}">${p.side}</td><td class="n">${fmt(p.qty, 0)}</td>
+        <td class="n">${px(p.sym, p.entry)}</td><td class="n">${px(p.sym, m)}</td>
+        <td class="n ${cls(pnl)}">${pnl === null ? "—" : (pnl > 0 ? "+" : "") + "$" + fmt(pnl, 2)}</td><td class="n ${cls(mv)}">${pct(mv)}</td>
+        <td>${tr.length ? tr.map(([l, x]) => `<div class="trig t-${l}">${esc(x)}</div>`).join("") : '<span style="color:var(--muted)">none</span>'}</td>
+        <td><button class="rm" type="button" data-rm="${i}">Remove</button></td></tr>`;
+    }).join("") + `</tbody></table></div><div class="count" style="margin-top:6px">P&amp;L uses the mark price times contract size and ignores fees and funding paid.</div>`;
+}
+function group(t){
+  if (/bstocks/i.test(t.desc || "")) return "stock";
+  if (t.top === "crypto") return "crypto";
+  return "rwa";
+}
+function renderTable(){
+  const q = query.trim().toLowerCase();
+  let rows = [...T.values()].filter(t => (grp === "all" || group(t) === grp) &&
+    (!q || t.sym.toLowerCase().includes(q) || (t.desc || "").toLowerCase().includes(q)));
+  rows.sort((a, b) => {
+    const x = a[sortK], y = b[sortK];
+    if (sortK === "sym") return sortDir * String(x).localeCompare(String(y));
+    return sortDir * ((x ?? -Infinity) - (y ?? -Infinity));
+  });
+  $("count").textContent = `${rows.length} of ${T.size} markets`;
+  $("mktb").innerHTML = rows.map(t => `<tr data-s="${esc(t.sym)}" class="${t.sym === sel ? "on" : ""}">
+    <td><button type="button" class="star ${pins.includes(t.sym) ? "on" : ""}" data-pin="${esc(t.sym)}" aria-label="Pin ${esc(t.sym)}">${pins.includes(t.sym) ? "★" : "☆"}</button>${esc(t.sym)}</td>
+    <td class="nm hide-s">${esc(t.desc)}</td>
+    <td class="n">${px(t.sym, t.mark)}</td><td class="n ${cls(t.chg)}">${pct(t.chg)}</td>
+    <td class="n">${pct(t.fund, 4)}</td><td class="n">${pct(t.basis, 3)}</td>
+    <td class="n">${usd(t.oiUsd)}</td><td class="n">${usd(t.turn)}</td></tr>`).join("") ||
+    `<tr><td colspan="8" class="empty">${T.size ? "No market matches" : "Waiting for the market list"}</td></tr>`;
+  document.querySelectorAll("#mkt th[data-k]").forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (th.dataset.k === sortK ? (sortDir > 0 ? " ▲" : " ▼") : ""));
+}
+function fillDatalist(){ $("symlist").innerHTML = [...T.keys()].sort().map(s => `<option value="${esc(s)}">`).join(""); }
+
+// ---------- actions ----------
+function select(s){
+  if (!s || s === sel) return;
+  sel = s; save("dd.sel", sel); openSig = new Set();
+  candles = []; candleSym = null; candleErr = null; ind = null; signals = [];
+  subscribe(); compute(); dirty.all = true; render(true);
+  loadCandles(sel);
+}
+document.addEventListener("click", e => {
+  const pin = e.target.closest("[data-pin]");
+  if (pin){ e.stopPropagation(); const s = pin.dataset.pin;
+    pins = pins.includes(s) ? pins.filter(x => x !== s) : [...pins, s]; save("dd.pins", pins); subscribe(); dirty.all = true; render(true); return; }
+  const rm = e.target.closest("[data-rm]");
+  if (rm){ positions.splice(+rm.dataset.rm, 1); save("dd.pos", positions); subscribe(); renderPositions(); return; }
+  const g = e.target.closest("#grp button");
+  if (g){ grp = g.dataset.g; document.querySelectorAll("#grp button").forEach(b => b.classList.toggle("on", b === g)); renderTable(); return; }
+  const th = e.target.closest("#mkt th[data-k]");
+  if (th){ const k = th.dataset.k; sortDir = sortK === k ? -sortDir : (k === "sym" ? 1 : -1); sortK = k; renderTable(); return; }
+  const card = e.target.closest("[data-s]");
+  if (card){ select(card.dataset.s); if (card.tagName === "TR") window.scrollTo({top: 0, behavior: "smooth"}); }
+});
+$("signals").addEventListener("toggle", e => {
+  const d = e.target; if (!d.dataset || !d.dataset.k) return;
+  if (d.open) openSig.add(d.dataset.k); else openSig.delete(d.dataset.k);
+}, true);
+$("q").addEventListener("input", e => { query = e.target.value; renderTable(); });
+$("pform").addEventListener("submit", e => {
+  e.preventDefault();
+  const sym = $("p-sym").value.trim().toUpperCase(), entry = f($("p-entry").value), qty = f($("p-qty").value);
+  if (!sym || !entry || !qty) return;
+  positions.push({sym, side: $("p-side").value, entry, qty, stop: f($("p-stop").value), tgt: f($("p-tgt").value)});
+  save("dd.pos", positions); e.target.reset(); subscribe(); renderPositions();
+});
+
+// =====================================================================
+// Rule Desk tabs: strategy library, builder, guardrails, paper terminal, journal
+// =====================================================================
+const FEE = 0.05; // % of notional per side, assumed taker fee
+const GDEF = {capital: 10000, deployPct: 40, riskPct: 1, maxLev: 10, dailyLossPct: 3, maxOpen: 3, maxTrades: 6};
+let guards = Object.assign({}, GDEF, load("rd.guards", {}));
+let halted = load("rd.halted", false);
+let paper = load("rd.paper", []);
+let blotter = load("rd.blotter", []);
+let events = load("rd.events", []);
+let customs = load("rd.strats", []);
+let tab = load("rd.tab", "desk");
+let ticket = Object.assign({sym: "BTCUSD", qty: 1, lev: 5, stop: 1.5, tgt: 3, tag: "discretionary"}, load("rd.ticket", {}));
+let libSym = load("rd.libSym", "BTCUSD"), libSel = load("rd.libSel", "ema-trend"), libFilter = "all", libAll = false;
+let ptMsg = null, ptKey = "";
+
+const money = (v, d = 2) => v === null || v === undefined || !Number.isFinite(v) ? "—" : (v < 0 ? "-" : v > 0 ? "+" : "") + "$" + fmt(Math.abs(v), d);
+const cash = (v, d) => v === null || v === undefined || !Number.isFinite(v) ? "—" : (v < 0 ? "-" : "") + "$" + fmt(Math.abs(v), d ?? (Math.abs(v) < 100 ? 2 : 0));
+const dayOf = ms => new Date(ms).toLocaleDateString("en-CA");
+const when = ms => new Date(ms).toLocaleString("en-IN", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false});
+function logEvent(text){ events.push({at: Date.now(), text}); events = events.slice(-200); save("rd.events", events); }
+
+// ---------- strategies ----------
+const SIGNALS = {
+  emaCross: {label: "EMA cross", params: {fast: 20, slow: 50}, names: {fast: "Fast EMA (hours)", slow: "Slow EMA (hours)"}},
+  rsiRevert: {label: "RSI dip or spike, with the 200 hour EMA trend", params: {len: 2, lo: 10, hi: 90}, names: {len: "RSI length", lo: "Buy below", hi: "Sell above"}},
+  squeeze: {label: "Bollinger squeeze breakout", params: {pctile: 25, vol: 1.2}, names: {pctile: "Squeeze percentile at most", vol: "Volume vs 20h average at least"}},
+  donchian: {label: "Range breakout, with the 200 hour EMA trend", params: {look: 24}, names: {look: "Range lookback (hours)"}},
+  pullback: {label: "Pullback to an EMA, with the 200 hour EMA trend", params: {len: 20}, names: {len: "Pullback EMA (hours)"}}
+};
+const LIB = [
+  {id: "ema-trend", name: "EMA 20/50 trend follow", fam: "Trend", signal: "emaCross", params: {fast: 20, slow: 50}, side: "both", stopPct: 1.5, targetPct: 3, holdH: 72,
+    thesis: "Perpetuals trend for days at a time. Joining a fresh 20/50 cross catches the middle of the move, and a fixed stop caps the chop."},
+  {id: "rsi2", name: "RSI-2 dips inside the trend", fam: "Mean reversion", signal: "rsiRevert", params: {len: 2, lo: 10, hi: 90}, side: "both", stopPct: 2, targetPct: 1.5, holdH: 24, exitSma: 5,
+    thesis: "Sharp one or two hour flushes inside an established trend tend to snap back. The 200 hour EMA keeps you on the trend's side."},
+  {id: "bb-squeeze", name: "Bollinger squeeze breakout", fam: "Breakout", signal: "squeeze", params: {pctile: 25, vol: 1.2}, side: "both", stopPct: 1.5, targetPct: 3, holdH: 48,
+    thesis: "Quiet, tight bands come before expansion. A close outside the band on rising volume picks the direction."},
+  {id: "donchian", name: "24 hour range breakout", fam: "Breakout", signal: "donchian", params: {look: 24}, side: "both", stopPct: 1.2, targetPct: 2.4, holdH: 36,
+    thesis: "A close through the last day's high or low, in the direction of the 200 hour EMA, often runs as resting stops get taken out."},
+  {id: "pullback", name: "Trend pullback to EMA 20", fam: "Trend", signal: "pullback", params: {len: 20}, side: "both", stopPct: 1.5, targetPct: 3, holdH: 48,
+    thesis: "In a trend, buying the first close back above the 20 hour EMA after a dip gets a better price than chasing the breakout."}
+];
+const allStrats = () => LIB.concat(customs);
+const stratById = id => allStrats().find(s => s.id === id);
+
+function ruleText(s){
+  const p = s.params || {};
+  let e = [];
+  switch (s.signal){
+    case "emaCross": e = [`Go long when the ${p.fast} hour EMA closes above the ${p.slow} hour EMA`, `Go short when it closes below`]; break;
+    case "rsiRevert": e = [`Go long when RSI(${p.len}) closes below ${p.lo} while price is above the 200 hour EMA`, `Go short when RSI(${p.len}) closes above ${p.hi} while price is below it`]; break;
+    case "squeeze": e = [`Bollinger bandwidth (20, 2) sat in its lowest ${p.pctile}% of the last 200 hours during the prior 10 hours`, `Enter on an hourly close outside the band, with volume at least ${p.vol}x its 20 hour average`]; break;
+    case "donchian": e = [`Go long on an hourly close above the prior ${p.look} hour high while above the 200 hour EMA`, `Go short on a close below the prior ${p.look} hour low while below it`]; break;
+    case "pullback": e = [`Above the 200 hour EMA, go long on the first close back above the ${p.len} hour EMA after closing below it`, `Below the 200 hour EMA, go short on the first close back below it`]; break;
+  }
+  if (s.side === "long") e = e.filter(x => !/short/i.test(x));
+  if (s.side === "short") e = e.filter(x => !/long/i.test(x));
+  e.push((s.side === "long" ? "Long only" : s.side === "short" ? "Short only" : "Long or short") + ", one position at a time", "Fill at the next hour's open");
+  const x = [`Stop ${s.stopPct}% from entry`, `Target ${s.targetPct}% from entry`];
+  if (s.exitSma) x.push(`Exit early on a close back across the ${s.exitSma} hour average`);
+  x.push("Exit on an opposite signal", `Exit after ${s.holdH} hours at the latest`);
+  return {entry: e, exit: x};
+}
+
+// ---------- backtest engine on real Delta hourly candles ----------
+function prep(c){
+  const cl = c.map(x => x.c), n = cl.length, cache = {};
+  const D = {c, cl, n, e200: ema(cl, 200)};
+  D.ema = len => cache["e" + len] || (cache["e" + len] = ema(cl, len));
+  D.rsi = len => cache["r" + len] || (cache["r" + len] = rsi(cl, len));
+  D.sma = len => {
+    const k = "s" + len; if (cache[k]) return cache[k];
+    const o = []; let s = 0;
+    for (let i = 0; i < n; i++){ s += cl[i]; if (i >= len) s -= cl[i-len]; o[i] = i >= len-1 ? s/len : null; }
+    return cache[k] = o;
+  };
+  D.bw = []; D.bbU = []; D.bbL = []; D.bwP = [];
+  for (let i = 0; i < n; i++){
+    if (i < 19){ D.bw.push(null); D.bbU.push(null); D.bbL.push(null); continue; }
+    let s = 0; for (let j = i-19; j <= i; j++) s += cl[j]; const m = s/20;
+    let v = 0; for (let j = i-19; j <= i; j++) v += (cl[j]-m)**2; const sdv = Math.sqrt(v/20);
+    D.bbU.push(m + 2*sdv); D.bbL.push(m - 2*sdv); D.bw.push(m ? 4*sdv/m : 0);
+  }
+  for (let i = 0; i < n; i++){
+    if (i < 40){ D.bwP.push(null); continue; }
+    const a = []; for (let j = Math.max(19, i-199); j <= i; j++) a.push(D.bw[j]);
+    D.bwP.push(pctRank(a, D.bw[i]));
+  }
+  D.vol = c.map(x => x.v); D.volAvg = [];
+  let vs = 0; for (let i = 0; i < n; i++){ vs += D.vol[i]; if (i >= 20) vs -= D.vol[i-20]; D.volAvg[i] = i >= 19 ? vs/20 : null; }
+  return D;
+}
+function signalAt(s, D, i){
+  const p = s.params || {}, cl = D.cl, t2 = D.e200[i];
+  if (i < 201 || t2 === null || t2 === undefined) return 0;
+  let d = 0;
+  switch (s.signal){
+    case "emaCross": { const a = D.ema(p.fast), b = D.ema(p.slow);
+      if (a[i-1] == null || b[i-1] == null) return 0;
+      if (a[i] > b[i] && a[i-1] <= b[i-1]) d = 1; else if (a[i] < b[i] && a[i-1] >= b[i-1]) d = -1; break; }
+    case "rsiRevert": { const r = D.rsi(p.len)[i]; if (r == null) return 0;
+      if (r < p.lo && cl[i] > t2) d = 1; else if (r > p.hi && cl[i] < t2) d = -1; break; }
+    case "squeeze": { let mn = 101; for (let j = i-10; j < i; j++) if (D.bwP[j] != null) mn = Math.min(mn, D.bwP[j]);
+      if (mn > p.pctile) return 0;
+      const vr = D.volAvg[i-1] ? D.vol[i] / D.volAvg[i-1] : 0; if (vr < p.vol) return 0;
+      if (cl[i] > D.bbU[i]) d = 1; else if (cl[i] < D.bbL[i]) d = -1; break; }
+    case "donchian": { let hi = -Infinity, lo = Infinity;
+      for (let j = i - p.look; j < i; j++){ hi = Math.max(hi, D.c[j].h); lo = Math.min(lo, D.c[j].l); }
+      if (cl[i] > hi && cl[i] > t2) d = 1; else if (cl[i] < lo && cl[i] < t2) d = -1; break; }
+    case "pullback": { const e = D.ema(p.len); if (e[i-1] == null) return 0;
+      if (cl[i] > t2 && cl[i-1] < e[i-1] && cl[i] > e[i]) d = 1; else if (cl[i] < t2 && cl[i-1] > e[i-1] && cl[i] < e[i]) d = -1; break; }
+  }
+  if (s.side === "long" && d < 0) return 0;
+  if (s.side === "short" && d > 0) return 0;
+  return d;
+}
+function backtest(s, D, g){
+  const trades = [], c = D.c;
+  const risk = g.capital * g.riskPct/100, cap = g.capital * g.deployPct/100 * g.maxLev;
+  const notional = Math.min(risk / (s.stopPct/100), cap);
+  let i = 201, open = null;
+  while (i < D.n - 1){
+    const d = signalAt(s, D, i);
+    if (!d){ i++; continue; }
+    const k0 = i + 1, entry = c[k0].o;
+    const stopPx = entry * (1 - d*s.stopPct/100), tgtPx = entry * (1 + d*s.targetPct/100);
+    let exit = null, reason = null, k = k0;
+    for (; k < D.n; k++){
+      const b = c[k];
+      if (d > 0 ? b.l <= stopPx : b.h >= stopPx){ exit = d > 0 ? Math.min(stopPx, b.o) : Math.max(stopPx, b.o); reason = "stop"; break; }
+      if (d > 0 ? b.h >= tgtPx : b.l <= tgtPx){ exit = d > 0 ? Math.max(tgtPx, b.o) : Math.min(tgtPx, b.o); reason = "target"; break; }
+      if (s.exitSma){ const m = D.sma(s.exitSma)[k]; if (m != null && (d > 0 ? b.c > m : b.c < m)){ exit = b.c; reason = "rule"; break; } }
+      if (k > k0 && signalAt(s, D, k) === -d){ exit = b.c; reason = "flip"; break; }
+      if (k - k0 + 1 >= s.holdH){ exit = b.c; reason = "time"; break; }
+    }
+    if (exit === null){ open = {d, entry, inT: c[k0].t, stopPx, tgtPx}; break; }
+    const pnl = notional * d * (exit/entry - 1) - notional * FEE/100 * 2;
+    trades.push({n: trades.length + 1, d, inT: c[k0].t, outT: c[k].t, entry, exit, reason, pnl, hours: k - k0 + 1});
+    i = reason === "flip" ? k : k + 1;
+  }
+  return {trades, open, notional, metrics: metricsOf(trades, g.capital)};
+}
+function metricsOf(tr, cap){
+  if (!tr.length) return null;
+  const p = tr.map(t => t.pnl), w = p.filter(x => x > 0), l = p.filter(x => x <= 0);
+  let eq = 0, peak = 0, dd = 0, st = 0, ms = 0; const curve = [0];
+  tr.forEach(t => { eq += t.pnl; peak = Math.max(peak, eq); dd = Math.min(dd, eq - peak); st = t.pnl <= 0 ? st + 1 : 0; ms = Math.max(ms, st); curve.push(eq); });
+  const sw = w.reduce((a, b) => a + b, 0), sl = l.reduce((a, b) => a + b, 0);
+  return {n: tr.length, total: eq, winRate: w.length / tr.length * 100, avgWin: w.length ? sw / w.length : 0, avgLoss: l.length ? sl / l.length : 0,
+    pf: sl ? sw / Math.abs(sl) : (sw ? Infinity : 0), maxDD: dd, exp: eq / tr.length, best: Math.max(...p), worst: Math.min(...p),
+    streak: ms, roc: eq / cap * 100, hold: tr.reduce((a, t) => a + t.hours, 0) / tr.length, curve};
+}
+
+// ---------- history for backtests (about 80 days of 1h candles) ----------
+const HIST = {};
+async function loadHistory(sym){
+  const h = HIST[sym] || (HIST[sym] = {});
+  if (h.loading || (h.c && Date.now() - h.at < 600000)) return;
+  h.loading = true; h.err = null; renderLibrary();
+  const end = Math.floor(Date.now()/3600000) * 3600, out = new Map();
+  try {
+    for (let k = 0; k < 4; k++){
+      const e = end - k*500*3600, s = e - 500*3600;
+      let r;
+      try { r = await getJSON(`/v2/history/candles?resolution=1h&symbol=${encodeURIComponent(sym)}&start=${s}&end=${e}`); }
+      catch(x){ if (k === 0) throw x; break; }
+      if (!r || !r.length) break;
+      r.forEach(c => { const t = +c.time; if (Number.isFinite(t) && Number.isFinite(+c.close)) out.set(t, {t, o: +c.open, h: +c.high, l: +c.low, c: +c.close, v: +c.volume || 0}); });
+    }
+    const nowS = Date.now()/1000;
+    h.c = [...out.values()].filter(c => c.t + 3600 <= nowS).sort((a, b) => a.t - b.t);
+    h.D = prep(h.c); h.res = {};
+  } catch(e){ h.err = e.message || "request failed"; h.c = null; }
+  h.loading = false; h.at = Date.now(); renderLibrary();
+}
+function resultFor(s, h){
+  const key = JSON.stringify([s, guards]);
+  if (!h.res[key]) h.res[key] = backtest(s, h.D, guards);
+  return h.res[key];
+}
+
+// ---------- small SVG charts ----------
+function svgInto(id, H, draw){
+  const el = $(id); if (!el) return;
+  const W = el.clientWidth || 640;
+  el.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  el.innerHTML = draw(W, H);
+}
+function equitySvg(pts){
+  return (W, H) => {
+    if (pts.length < 2) return `<text x="10" y="22" fill="#7FA0AA" font-size="13">Not enough trades to draw</text>`;
+    const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), pad = (hi - lo) * 0.08 || 1, R = 76;
+    const X = i => 6 + i / (pts.length - 1) * (W - R - 6), Y = v => 8 + (hi + pad - v) / (hi - lo + 2*pad) * (H - 18);
+    const d = pts.map((v, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1)).join("");
+    const col = pts[pts.length-1] >= 0 ? "#4FA97F" : "#C4574F";
+    return `<line x1="6" x2="${W-R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#254B57"/>` +
+      [hi, lo].map(v => `<text x="${W-R+6}" y="${Y(v)+4}" fill="#7FA0AA" font-size="11" font-family="ui-monospace,Menlo,Consolas,monospace">${cash(v)}</text>`).join("") +
+      `<path d="${d}L${X(pts.length-1).toFixed(1)} ${Y(0).toFixed(1)}L${X(0)} ${Y(0).toFixed(1)}Z" fill="${col}" fill-opacity=".14"/>` +
+      `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8"/>`;
+  };
+}
+function barsSvg(vals){
+  return (W, H) => {
+    if (!vals.length) return "";
+    const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), R = 76, span = (hi - lo) || 1;
+    const bw = (W - R - 6) / vals.length, Y = v => 6 + (hi - v) / span * (H - 12);
+    return `<line x1="6" x2="${W-R}" y1="${Y(0)}" y2="${Y(0)}" stroke="#254B57"/>` +
+      [hi, lo].map(v => `<text x="${W-R+6}" y="${Y(v)+4}" fill="#7FA0AA" font-size="11" font-family="ui-monospace,Menlo,Consolas,monospace">${cash(v)}</text>`).join("") +
+      vals.map((v, i) => `<rect x="${(6 + i*bw + bw*0.12).toFixed(1)}" width="${Math.max(1, bw*0.76).toFixed(1)}" y="${Math.min(Y(v), Y(0)).toFixed(1)}" height="${Math.max(1, Math.abs(Y(v) - Y(0))).toFixed(1)}" fill="${v >= 0 ? "#4FA97F" : "#C4574F"}"/>`).join("");
+  };
+}
+const stat = (k, v, c = "") => `<div class="stat"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
+
+// ---------- tab: strategy library ----------
+function histNote(h){
+  if (h.loading) return "Loading about 80 days of hourly candles from Delta";
+  if (h.err) return "";
+  if (!h.c) return "";
+  if (!h.c.length) return "Delta returned no hourly candles for this market";
+  return `${fmt(h.c.length, 0)} hourly candles, ${new Date(h.c[0].t*1000).toLocaleDateString("en-IN", {day: "numeric", month: "short"})} to ${new Date(h.c[h.c.length-1].t*1000).toLocaleDateString("en-IN", {day: "numeric", month: "short"})}`;
+}
+function renderLibrary(){
+  if (tab !== "library") return;
+  const h = HIST[libSym] || {};
+  if (!h.c && !h.loading && !h.err) { loadHistory(libSym); return; }
+  const syms = [...new Set([libSym, sel, ...pins, ...[...T.keys()].sort()])];
+  const list = allStrats().filter(s => libFilter === "all" || (libFilter === "Mine" ? s.custom : s.fam === libFilter));
+  const s = stratById(libSel) || allStrats()[0];
+  const ready = h.c && h.c.length > 260;
+  const cards = list.map(x => {
+    const r = ready ? resultFor(x, h) : null, m = r && r.metrics;
+    return `<button type="button" class="scard ${x.id === s.id ? "on" : ""}" data-strat="${esc(x.id)}">
+      <div class="t">${esc(x.name)}</div><div class="m">${esc(x.custom ? "Mine" : x.fam)} · ${x.side === "both" ? "long or short" : x.side + " only"} · stop ${x.stopPct}% · target ${x.targetPct}%</div>
+      ${m ? `<div class="r"><span class="${cls(m.total)}">${money(m.total, 0)}</span><span>${fmt(m.winRate, 0)}% hit</span><span style="color:var(--muted)">${m.n} trades</span></div>`
+        : ready ? `<div class="r" style="color:var(--muted)">No trades in this history</div>` : ""}
+    </button>`;
+  }).join("") || `<div class="empty">Nothing here yet. Save one from the Strategy builder.</div>`;
+  let detail = "";
+  if (h.err){
+    detail = `<div class="banner">Couldn't load hourly candles from Delta for ${esc(libSym)} (${esc(h.err)}). Backtests need that history, so they can't run until it loads. <button class="btn" type="button" data-rd="lib-retry">Try again</button></div>`;
+  } else if (!ready){
+    detail = `<div class="empty">${h.loading ? "Loading candle history" : "Not enough hourly history on this market to backtest. Backtests need at least 260 hours."}</div>`;
+  } else {
+    const r = resultFor(s, h), m = r.metrics, rt = ruleText(s), last = signalAt(s, h.D, h.D.n - 1);
+    detail = `<div class="box"><div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b style="font-size:17px">${esc(s.name)}</b>
+        <span class="count">${esc(libSym)} · 1 hour candles</span>
+        <span style="margin-left:auto;display:flex;gap:8px">${s.custom ? `<button class="rm" type="button" data-rd="lib-del">Delete</button>` : ""}
+        <button class="btn" type="button" data-rd="lib-paper">Use in paper terminal</button></span></div>
+      <div class="note" style="font-size:13px">${esc(s.thesis || "")}</div>
+      <div class="rules"><div><div class="lab in">ENTRY RULES</div><ul>${rt.entry.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+        <div><div class="lab out">EXIT RULES</div><ul>${rt.exit.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>
+      <div class="msg">${last ? `<b class="${last > 0 ? "up" : "dn"}">${last > 0 ? "Long" : "Short"} signal</b> on the last closed hour.` : "No signal on the last closed hour."}
+        ${r.open ? ` The backtest is still in a ${r.open.d > 0 ? "long" : "short"} from ${px(libSym, r.open.entry)}, opened ${when(r.open.inT*1000)}.` : ""}</div>
+    </div>`;
+    if (!m){
+      detail += `<div class="empty">No trades triggered in this history. Loosen the entry conditions or try another market.</div>`;
+    } else {
+      const rows = libAll ? r.trades : r.trades.slice(-25);
+      detail += `<h2>Backtest · ${fmt(h.c.length, 0)} hours · each trade risks ${cash(guards.capital*guards.riskPct/100)} (${guards.riskPct}% of ${cash(guards.capital)}), ${cash(r.notional)} notional</h2>
+      <div class="stats">${stat("Net P&amp;L", money(m.total, 0), cls(m.total))}${stat("Win rate", fmt(m.winRate, 1) + "%")}${stat("Trades", m.n)}
+        ${stat("Profit factor", m.pf === Infinity ? "∞" : fmt(m.pf, 2))}${stat("Avg win", money(m.avgWin, 0), "up")}${stat("Avg loss", money(m.avgLoss, 0), "dn")}
+        ${stat("Max drawdown", money(m.maxDD, 0), "dn")}${stat("Worst trade", money(m.worst, 0), "dn")}${stat("Expectancy per trade", money(m.exp, 2), cls(m.exp))}
+        ${stat("Return on capital", pct(m.roc, 1), cls(m.roc))}${stat("Max losing streak", m.streak)}${stat("Average hold", fmt(m.hold, 0) + "h")}</div>
+      <h2>Equity curve</h2><div class="chart" style="margin-bottom:14px"><svg class="gsvg" id="lib-eq" role="img" aria-label="Cumulative backtest profit"></svg></div>
+      <h2>Trade by trade P&amp;L</h2><div class="chart" style="margin-bottom:14px"><svg class="gsvg s" id="lib-bars" role="img" aria-label="Profit or loss of each trade"></svg></div>
+      <h2>Trade log <button class="rm" type="button" data-rd="lib-all" style="float:right">${libAll ? "Show last 25" : "Show all " + r.trades.length}</button></h2>
+      <div class="scroll"><table><thead><tr><th>#</th><th>Opened</th><th>Side</th><th class="n">In</th><th class="n">Out</th><th>Exit</th><th class="n">Hours</th><th class="n">P&amp;L</th></tr></thead><tbody>
+      ${rows.slice().reverse().map(t => `<tr><td style="color:var(--muted)">${t.n}</td><td>${when(t.inT*1000)}</td><td class="${t.d > 0 ? "up" : "dn"}">${t.d > 0 ? "Long" : "Short"}</td>
+        <td class="n">${px(libSym, t.entry)}</td><td class="n">${px(libSym, t.exit)}</td>
+        <td class="${t.reason === "target" ? "up" : t.reason === "stop" ? "dn" : ""}">${{stop: "stop", target: "target", rule: "average", flip: "opposite signal", time: "time"}[t.reason]}</td>
+        <td class="n">${t.hours}</td><td class="n ${cls(t.pnl)}">${money(t.pnl, 2)}</td></tr>`).join("")}</tbody></table></div>
+      <div class="note">Fills at the next hour's open. Stops and targets are checked on each hour's high and low, stop first when both are touched. Fees of ${FEE}% a side are included. Funding payments are not, because this page has no funding history.</div>`;
+    }
+  }
+  $("tab-library").innerHTML = `<div class="ctrl" style="margin-top:16px"><label class="count" for="lib-sym">Backtest on</label>
+      <select id="lib-sym">${syms.map(x => `<option ${x === libSym ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+      <div class="seg">${["all", "Trend", "Mean reversion", "Breakout", "Mine"].map(k => `<button type="button" data-lf="${k}" class="${libFilter === k ? "on" : ""}">${k === "all" ? "All" : k}</button>`).join("")}</div>
+      <span class="count">${histNote(h)}</span></div>
+    <div class="split"><div><div class="slist">${cards}</div>
+      <div class="note">Funding carry and basis fade stay on the Board's activation list. They need funding history, which this page doesn't have, so they aren't backtested here.</div></div>
+    <div>${detail}</div></div>`;
+  if (ready && resultFor(s, h).metrics){
+    const r = resultFor(s, h);
+    svgInto("lib-eq", 200, equitySvg(r.metrics.curve));
+    svgInto("lib-bars", 140, barsSvg(r.trades.map(t => t.pnl)));
+  }
+}
+
+// ---------- tab: strategy builder ----------
+let bMsgs = [{me: false, text: "Describe a strategy in a sentence and I'll turn it into rules you can backtest on Delta's hourly candles.\n\nTry \"Long when the 9 EMA crosses the 21 EMA, stop 1.5%, target 3%, hold max 48 hours\" or \"RSI 2 below 5 above the 200 EMA, longs only, stop 2%, target 1%\".\n\nThis builder runs inside the page, so it understands EMA crosses, RSI dips, Bollinger squeezes, range breakouts and EMA pullbacks. You can also set everything in the form."}];
+let bDraft = {name: "", signal: "emaCross", params: Object.assign({}, SIGNALS.emaCross.params), side: "both", stopPct: "", targetPct: "", holdH: 48, thesis: ""};
+function parseIdea(text){
+  const t = " " + text.toLowerCase().replace(/,/g, " , ") + " ", s = JSON.parse(JSON.stringify(bDraft)), heard = [], need = [];
+  let sig = null;
+  if (/\bema\b|moving average|\bcross/.test(t)) sig = "emaCross";
+  if (/\brsi\b/.test(t)) sig = "rsiRevert";
+  if ((/donchian|breakout|break(s|ing)? (above|below|out)|range break|channel/.test(t)) && !/squeeze|bollinger/.test(t)) sig = "donchian";
+  if (/bollinger|squeeze|\bbands?\b/.test(t)) sig = "squeeze";
+  if (/pull ?back|dip to|retrace|bounce off/.test(t)) sig = "pullback";
+  if (sig){ if (sig !== s.signal) s.params = Object.assign({}, SIGNALS[sig].params); s.signal = sig; heard.push("entry: " + SIGNALS[sig].label); }
+  const nums = re => [...t.matchAll(re)].map(m => parseFloat(m[1]));
+  if (s.signal === "emaCross" && sig){
+    const m = t.match(/(\d+)\s*(?:hour\s*)?(?:ema\s*)?(?:\/|and|over|crosses(?:\s+(?:above|over|the))*|x|vs|-|cross(?:es)?)\s*(?:the\s*)?(\d+)/);
+    if (m){ const a = +m[1], b = +m[2]; if (a > 0 && b > 0 && a !== b){ s.params.fast = Math.min(a, b); s.params.slow = Math.max(a, b); heard.push(`EMAs ${s.params.fast} and ${s.params.slow}`); } }
+  }
+  if (s.signal === "rsiRevert" && sig){
+    const len = t.match(/rsi\s*\(?\s*(\d+)/); if (len && +len[1] > 0 && +len[1] < 50){ s.params.len = +len[1]; heard.push(`RSI(${s.params.len})`); }
+    const lo = nums(/(?:below|under|<)\s*(\d+(?:\.\d+)?)/g).filter(x => x > 0 && x < 50);
+    const hi = nums(/(?:above|over|>)\s*(\d+(?:\.\d+)?)/g).filter(x => x > 50 && x < 100);
+    if (lo.length){ s.params.lo = lo[0]; heard.push(`buy below ${lo[0]}`); }
+    if (hi.length){ s.params.hi = hi[0]; heard.push(`sell above ${hi[0]}`); }
+  }
+  if (s.signal === "squeeze" && sig){
+    const p = t.match(/(\d+)\s*(?:%|percent)?\s*(?:th\s*)?(?:percentile|pctile)/); if (p){ s.params.pctile = +p[1]; heard.push(`squeeze under the ${p[1]}th percentile`); }
+    const v = t.match(/(\d+(?:\.\d+)?)\s*x\b/); if (v){ s.params.vol = +v[1]; heard.push(`volume ${v[1]}x`); }
+  }
+  if (s.signal === "donchian" && sig){
+    const l = t.match(/(\d+)\s*(h|hr|hrs|hours?|d|days?)\b[^,]{0,12}(?:high|low|range|channel)/);
+    if (l){ s.params.look = /^d/.test(l[2]) ? +l[1]*24 : +l[1]; heard.push(`${s.params.look} hour range`); }
+  }
+  if (s.signal === "pullback" && sig){
+    const l = t.match(/(\d+)\s*(?:hour\s*)?ema/); if (l && +l[1] !== 200){ s.params.len = +l[1]; heard.push(`pullback to the ${l[1]} EMA`); }
+  }
+  if (/long only|only long|longs only|only buy|buy only/.test(t)) s.side = "long";
+  else if (/short only|only short|shorts only|only sell/.test(t)) s.side = "short";
+  else if (sig){ const L = /\b(long|longs|buy)\b/.test(t), S = /\b(short|shorts)\b/.test(t); s.side = L && !S ? "long" : S && !L ? "short" : "both"; }
+  if (sig || /long|short/.test(t)) heard.push(s.side === "both" ? "long or short" : s.side + " only");
+  const stop = t.match(/(?:stop(?:\s*loss)?|\bsl\b)\D{0,15}?(\d+(?:\.\d+)?)\s*%/);
+  const tgt = t.match(/(?:target|take\s*profit|\btp\b|book(?:\s*profits?)?|profit)\D{0,15}?(\d+(?:\.\d+)?)\s*%/);
+  const hold = t.match(/(?:hold|max(?:imum)?|exit after|time stop|up to)\D{0,20}?(\d+)\s*(h|hr|hrs|hours?|d|days?)\b/);
+  if (stop){ s.stopPct = +stop[1]; heard.push(`stop ${s.stopPct}%`); }
+  if (tgt){ s.targetPct = +tgt[1]; heard.push(`target ${s.targetPct}%`); }
+  if (hold){ s.holdH = /^d/.test(hold[2]) ? +hold[1]*24 : +hold[1]; heard.push(`hold up to ${s.holdH} hours`); }
+  if (!s.stopPct) need.push("a stop, like \"stop 2%\". Every strategy here needs one");
+  else if (!s.targetPct){ s.targetPct = +(s.stopPct*2).toFixed(2); heard.push(`target ${s.targetPct}% (I set it at twice the stop, change it if you like)`); }
+  if (!sig && !heard.length) need.unshift("an entry. I understand EMA crosses, RSI dips, Bollinger squeezes, range breakouts and EMA pullbacks");
+  if (!s.nameSet) s.name = "";
+  return {s, heard, need};
+}
+function autoName(s){
+  const p = s.params, side = s.side === "both" ? "" : s.side === "long" ? " (longs)" : " (shorts)";
+  return ({emaCross: `EMA ${p.fast}/${p.slow} cross`, rsiRevert: `RSI-${p.len} dips`, squeeze: "Squeeze breakout", donchian: `${p.look}h range breakout`, pullback: `EMA ${p.len} pullback`}[s.signal] || "My strategy") + side;
+}
+function validDraft(d){
+  const errs = [];
+  if (!SIGNALS[d.signal]) errs.push("Pick an entry signal.");
+  const st = +d.stopPct, tg = +d.targetPct, ho = +d.holdH;
+  if (!(st >= 0.1 && st <= 20)) errs.push("Set a stop between 0.1% and 20%.");
+  if (!(tg >= 0.1 && tg <= 50)) errs.push("Set a target between 0.1% and 50%.");
+  if (!(ho >= 1 && ho <= 500)) errs.push("Set a maximum hold between 1 and 500 hours.");
+  for (const k in (d.params || {})) if (!(+d.params[k] > 0)) errs.push(`${SIGNALS[d.signal].names[k]} needs a positive number.`);
+  if (d.signal === "emaCross" && +d.params.fast >= +d.params.slow) errs.push("The fast EMA has to be shorter than the slow one.");
+  return errs;
+}
+function draftSpec(){
+  const d = bDraft, p = {}; for (const k in d.params) p[k] = +d.params[k];
+  return {name: (d.name || autoName(Object.assign({}, d, {params: p}))).slice(0, 60), signal: d.signal, params: p, side: d.side,
+    stopPct: +d.stopPct, targetPct: +d.targetPct, holdH: Math.round(+d.holdH), thesis: d.thesis || "Your own rules, written in the Strategy builder."};
+}
+function renderBuilder(){
+  if (tab !== "builder") return;
+  $("tab-builder").innerHTML = `<div class="split r" style="margin-top:16px">
+    <div><h2>Describe it</h2><div class="box"><div class="chat" id="b-chat"></div>
+      <textarea id="b-in" placeholder="Describe your strategy" aria-label="Describe your strategy"></textarea>
+      <div class="btnrow"><button class="btn" type="button" data-rd="b-send">Turn into rules</button></div></div></div>
+    <div><h2>Rules</h2><div class="box" id="b-form"></div></div></div>`;
+  renderBChat(); renderBForm();
+}
+function renderBChat(){
+  const el = $("b-chat"); if (!el) return;
+  el.innerHTML = bMsgs.map(m => `<div class="bub ${m.me ? "me" : ""}">${esc(m.text)}</div>`).join("");
+  el.scrollTop = el.scrollHeight;
+}
+function renderBForm(){
+  const d = bDraft, el = $("b-form"); if (!el) return;
+  const pf = Object.keys(SIGNALS[d.signal].params).map(k => `<label>${esc(SIGNALS[d.signal].names[k])}<input data-bp="${k}" type="number" step="any" value="${esc(d.params[k])}"></label>`).join("");
+  el.innerHTML = `<div class="pform" style="grid-template-columns:1fr">
+      <label>Name<input data-bf="name" value="${esc(d.name)}" placeholder="${esc(autoName(d))}"></label>
+      <label>Entry signal<select data-bf="signal">${Object.entries(SIGNALS).map(([k, v]) => `<option value="${k}" ${k === d.signal ? "selected" : ""}>${esc(v.label)}</option>`).join("")}</select></label></div>
+    <div class="pform">${pf}
+      <label>Direction<select data-bf="side">${[["both", "Long or short"], ["long", "Long only"], ["short", "Short only"]].map(([k, v]) => `<option value="${k}" ${k === d.side ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label>Stop %<input data-bf="stopPct" type="number" step="any" value="${esc(d.stopPct)}"></label>
+      <label>Target %<input data-bf="targetPct" type="number" step="any" value="${esc(d.targetPct)}"></label>
+      <label>Max hold (hours)<input data-bf="holdH" type="number" step="1" value="${esc(d.holdH)}"></label></div>
+    <label class="count" style="display:grid;gap:3px">Why it should work (optional)<textarea data-bf="thesis" style="min-height:60px">${esc(d.thesis)}</textarea></label>
+    <div id="b-prev"></div>
+    <div class="btnrow"><button class="btn" type="button" data-rd="b-save">Save and backtest</button></div>`;
+  renderBPreview();
+}
+function renderBPreview(){
+  const el = $("b-prev"); if (!el) return;
+  const errs = validDraft(bDraft);
+  if (errs.length){ el.innerHTML = `<div class="msg bad">${errs.map(esc).join("<br>")}</div>`; return; }
+  const rt = ruleText(draftSpec());
+  el.innerHTML = `<div class="rules"><div><div class="lab in">ENTRY</div><ul>${rt.entry.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
+    <div><div class="lab out">EXIT</div><ul>${rt.exit.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`;
+}
+function builderSend(){
+  const inp = $("b-in"), text = inp.value.trim(); if (!text) return;
+  bMsgs.push({me: true, text}); inp.value = "";
+  const {s, heard, need} = parseIdea(text);
+  bDraft = s;
+  let reply = heard.length ? "Here's what I took from that: " + heard.join(", ") + "." : "I couldn't pick out any rules from that.";
+  if (need.length) reply += "\n\nStill needed: " + need.join("; ") + ".";
+  else if (!validDraft(bDraft).length) reply += "\n\nCheck the rules on the right, then save it to backtest.";
+  bMsgs.push({me: false, text: reply});
+  renderBChat(); renderBForm();
+}
+function builderSave(){
+  const errs = validDraft(bDraft);
+  if (errs.length){ bMsgs.push({me: false, text: "Not saved yet: " + errs.join(" ")}); renderBChat(); return; }
+  const spec = Object.assign(draftSpec(), {id: "my-" + Date.now().toString(36), fam: "Mine", custom: true});
+  customs.push(spec); save("rd.strats", customs);
+  bMsgs.push({me: false, text: `Saved "${spec.name}". It's in the Strategy library under Mine.`});
+  libSel = spec.id; save("rd.libSel", libSel); libFilter = "all";
+  showTab("library");
+}
+
+// ---------- tab: capital and guardrails ----------
+const deployable = () => guards.capital * guards.deployPct / 100;
+const marginUsed = () => paper.reduce((a, p) => a + p.margin, 0);
+const dailyLimit = () => guards.capital * guards.dailyLossPct / 100;
+const riskCap = () => guards.capital * guards.riskPct / 100;
+const today = () => dayOf(Date.now());
+const realisedToday = () => blotter.filter(b => dayOf(b.closedAt) === today()).reduce((a, b) => a + b.pnl, 0);
+const tradesToday = () => paper.concat(blotter).filter(p => dayOf(p.at) === today()).length;
+const GFIELDS = [
+  ["capital", "Total trading capital", "$", 100, 1e9, 100, () => "Everything else is a share of this. Set it to money you can lose without changing how you live."],
+  ["deployPct", "Most margin in use at once", "%", 1, 100, 1, () => `Ceiling on paper margin in play: ${cash(deployable())} now. New orders past it are rejected.`],
+  ["riskPct", "Risk per trade", "%", 0.1, 10, 0.1, () => `Most a single position may lose at its stop: ${cash(riskCap())}. Backtests size every trade to this.`],
+  ["maxLev", "Highest leverage allowed", "x", 1, 100, 1, () => "Orders above this leverage are rejected, even where Delta allows more."],
+  ["dailyLossPct", "Daily loss limit", "%", 0.5, 20, 0.5, () => `Lose ${cash(dailyLimit())} in closed paper trades in a day and the desk halts until tomorrow or until you override.`],
+  ["maxOpen", "Most open positions", "", 1, 20, 1, () => "Fewer positions means each one gets the attention its rules deserve."],
+  ["maxTrades", "Most trades per day", "", 1, 50, 1, () => "Overtrading is the most common way a working system stops working."]
+];
+function renderRisk(){
+  if (tab !== "risk") return;
+  const used = marginUsed(), dep = deployable(), share = dep ? used / dep * 100 : 0;
+  const fld = ([k, label, unit, min, max, step, help]) => `<div class="field"><label for="g-${k}">${label}${unit ? ` (${unit})` : ""}</label>
+    <input id="g-${k}" data-g="${k}" type="number" min="${min}" max="${max}" step="${step}" value="${guards[k]}" inputmode="decimal"><div class="help">${esc(help())}</div></div>`;
+  $("tab-risk").innerHTML = `<div class="split h" style="margin-top:16px">
+    <div><h2>Capital limits</h2><div class="box">${GFIELDS.slice(0, 4).map(fld).join("")}</div></div>
+    <div><h2>Circuit breakers</h2><div class="box">${GFIELDS.slice(4).map(fld).join("")}</div></div>
+    <div><h2>Margin in use right now</h2>
+      <div class="stats">${stat("Total capital", cash(guards.capital))}${stat("Margin ceiling", cash(dep))}${stat("Margin in use", cash(used), used > dep ? "dn" : "")}${stat("Headroom", cash(dep - used), cls(dep - used))}</div>
+      <div class="bar"><i class="${share >= 100 ? "x" : share > 75 ? "w" : ""}" style="width:${Math.min(100, share)}%"></i></div>
+      <div class="note">${fmt(share, 0)}% of the ceiling in use across ${paper.length} paper position${paper.length === 1 ? "" : "s"}.</div></div>
+    <div><h2>Manual override</h2><div class="box">
+      <div style="font-size:13px">A halt only works if releasing it is deliberate. Type <b class="num" style="color:var(--armed)">OVERRIDE</b> to release one. Every halt and release goes in the journal.</div>
+      <div class="btnrow"><input id="g-ov" placeholder="Type OVERRIDE" aria-label="Type OVERRIDE to release the halt" style="flex:1 1 160px">
+        <button class="btn warn" type="button" data-rd="g-release" ${halted ? "" : "disabled"}>Release halt</button></div>
+      <div class="btnrow"><button class="btn sell" type="button" data-rd="g-halt" ${halted ? "disabled" : ""}>Halt paper trading now</button></div>
+      <div class="pill ${halted ? "halted" : "armed"}">DESK IS ${halted ? "HALTED" : "ARMED"}</div>
+      <div id="g-msg"></div></div></div></div>`;
+}
+
+// ---------- tab: paper terminal ----------
+function fillPrice(t, d){ return d > 0 ? (t.ask || t.mark) : (t.bid || t.mark); }
+function exitPrice(t, d){ return d > 0 ? (t.bid || t.mark) : (t.ask || t.mark); }
+function previewOrder(d){
+  const t = T.get(ticket.sym); if (!t || !t.mark) return null;
+  const price = fillPrice(t, d || 1), cv = t.cv || 1, qty = +ticket.qty, lev = +ticket.lev;
+  const notional = qty * cv * price, margin = lev > 0 ? notional / lev : null, fee = notional * FEE/100;
+  const stop = +ticket.stop, risk = stop > 0 ? notional * stop/100 + fee*2 : null;
+  const maxQty = stop > 0 ? Math.floor(riskCap() / (cv * price * (stop/100 + FEE/50))) : null;
+  return {t, price, cv, qty, lev, notional, margin, fee, risk, maxQty};
+}
+function placeOrder(d){
+  const o = previewOrder(d), t = o && o.t, say = (text, bad = true) => { ptMsg = {text, bad}; renderPaperLive(true); };
+  if (halted) return say("The desk is halted. Release it in Capital & guardrails if you really mean to trade.");
+  if (!o) return say(`No live price for ${ticket.sym} yet.`);
+  if (t.status && t.status !== "operational") return say(`${ticket.sym} isn't trading right now (${t.status}).`);
+  if (!(o.qty > 0) || !Number.isInteger(o.qty)) return say("Contracts must be a whole number above zero.");
+  if (!(o.lev >= 1)) return say("Set leverage of at least 1x.");
+  if (o.lev > guards.maxLev) return say(`Rejected: ${o.lev}x is above your ${guards.maxLev}x leverage limit.`);
+  if (t.lev && o.lev > t.lev) return say(`Rejected: Delta allows at most ${t.lev}x on ${ticket.sym}.`);
+  if (!(+ticket.stop > 0)) return say("Set a stop. Every paper trade here needs one.");
+  if (paper.length >= guards.maxOpen) return say(`Rejected: you're already at ${guards.maxOpen} open positions.`);
+  if (tradesToday() >= guards.maxTrades) return say(`Rejected: ${guards.maxTrades} trades today is your limit.`);
+  if (marginUsed() + o.margin > deployable()) return say(`Rejected: this would put ${cash(marginUsed() + o.margin)} of margin in play against a ${cash(deployable())} ceiling.`);
+  if (o.risk > riskCap()) return say(`Rejected: losing ${cash(o.risk)} at the stop is more than your ${cash(riskCap())} per trade. ${o.maxQty > 0 ? `${fmt(o.maxQty, 0)} contracts or fewer fits.` : "Widen the risk limit or tighten the stop."}`);
+  const s = stratById(ticket.tag);
+  const pos = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), sym: ticket.sym, d, qty: o.qty, cv: o.cv, entry: o.price, lev: o.lev,
+    notional: o.notional, margin: o.margin, fees: o.fee, at: Date.now(),
+    stopPx: o.price * (1 - d * +ticket.stop/100), tgtPx: +ticket.tgt > 0 ? o.price * (1 + d * +ticket.tgt/100) : null,
+    tag: s ? s.id : "discretionary", tagName: s ? s.name : "Discretionary"};
+  paper.push(pos); save("rd.paper", paper); subscribe();
+  ptMsg = {text: `Filled on paper: ${d > 0 ? "bought" : "sold"} ${fmt(o.qty, 0)} ${ticket.sym} at ${px(ticket.sym, o.price)}. Stop ${px(ticket.sym, pos.stopPx)}${pos.tgtPx ? `, target ${px(ticket.sym, pos.tgtPx)}` : ""}.`, bad: false};
+  renderPaperLive(true);
+}
+function closePaper(id, reason){
+  const i = paper.findIndex(p => p.id === id); if (i < 0) return;
+  const p = paper[i], t = T.get(p.sym); if (!t || !t.mark) return;
+  const exit = reason === "stop" || reason === "target" ? t.mark : exitPrice(t, p.d);
+  const fees = p.fees + p.qty * p.cv * exit * FEE/100;
+  const pnl = p.d * (exit - p.entry) * p.cv * p.qty - fees;
+  blotter.push(Object.assign({}, p, {exit, pnl, fees, reason, closedAt: Date.now(), followed: p.tag !== "discretionary"}));
+  paper.splice(i, 1); save("rd.paper", paper); save("rd.blotter", blotter);
+  ptMsg = {text: `Closed ${p.sym} ${p.d > 0 ? "long" : "short"} at ${px(p.sym, exit)} (${reason}) for ${money(pnl)}.`, bad: pnl < 0};
+  if (!halted && realisedToday() <= -dailyLimit()){
+    halted = true; save("rd.halted", true);
+    logEvent(`Daily loss limit of ${cash(dailyLimit())} reached. Desk halted.`);
+  }
+}
+function checkPaper(){
+  for (const p of paper.slice()){
+    const t = T.get(p.sym); if (!t || !t.mark) continue;
+    if (p.d * (t.mark - p.stopPx) <= 0) closePaper(p.id, "stop");
+    else if (p.tgtPx && p.d * (t.mark - p.tgtPx) >= 0) closePaper(p.id, "target");
+  }
+}
+function openPnl(p){ const t = T.get(p.sym); if (!t || !t.mark) return null; return p.d * (exitPrice(t, p.d) - p.entry) * p.cv * p.qty - p.fees - p.qty * p.cv * exitPrice(t, p.d) * FEE/100; }
+function renderPaper(){
+  if (tab !== "paper") return;
+  if (!ticket.sym || (T.size && !T.has(ticket.sym))) ticket.sym = sel;
+  const opts = allStrats().map(s => `<option value="${esc(s.id)}" ${s.id === ticket.tag ? "selected" : ""}>${esc(s.name)}</option>`).join("");
+  $("tab-paper").innerHTML = `<div class="split r" style="margin-top:16px">
+    <div><h2>Market</h2><div id="pt-quote"></div>
+      <h2>Open paper positions <span id="pt-mtm" style="float:right"></span></h2><div id="pt-pos"></div></div>
+    <div><h2>Order ticket</h2><div class="box"><div class="pform" style="grid-template-columns:1fr 1fr">
+        <label style="grid-column:1/-1">Market<input data-tk="sym" list="symlist" value="${esc(ticket.sym)}" autocomplete="off"></label>
+        <label>Contracts<input data-tk="qty" type="number" min="1" step="1" value="${esc(ticket.qty)}" inputmode="numeric"></label>
+        <label>Leverage (x)<input data-tk="lev" type="number" min="1" step="1" value="${esc(ticket.lev)}" inputmode="decimal"></label>
+        <label>Stop % from fill<input data-tk="stop" type="number" min="0" step="any" value="${esc(ticket.stop)}" inputmode="decimal"></label>
+        <label>Target % (optional)<input data-tk="tgt" type="number" min="0" step="any" value="${esc(ticket.tgt)}" inputmode="decimal"></label>
+        <label style="grid-column:1/-1">Strategy for this trade<select data-tk="tag"><option value="discretionary" ${ticket.tag === "discretionary" ? "selected" : ""}>Discretionary (no strategy)</option>${opts}</select></label></div>
+      <div class="note">Picking a strategy fills in its stop and target. Trades without one are counted apart in the journal, so you can see how much P&amp;L came from rules.</div>
+      <div id="pt-prev"></div>
+      <div class="btnrow"><button class="btn buy" type="button" data-rd="pt-buy">Buy / long</button><button class="btn sell" type="button" data-rd="pt-sell">Sell / short</button></div>
+      <div id="pt-msg"></div></div>
+      <h2>Limits</h2><div class="box" id="pt-lim"></div></div></div>`;
+  ptKey = ""; renderPaperLive(true);
+}
+function lrow(label, now, cap, f){
+  const p = cap ? Math.min(100, now / cap * 100) : 0;
+  return `<div class="lrow"><div class="lt"><span>${label}</span><b>${f(now)} / ${f(cap)}</b></div><div class="bar"><i class="${p >= 100 ? "x" : p > 75 ? "w" : ""}" style="width:${p}%"></i></div></div>`;
+}
+function renderPaperLive(full){
+  if (tab !== "paper" || !$("pt-quote")) return;
+  const t = T.get(ticket.sym);
+  $("pt-quote").innerHTML = t ? `<div class="box"><div style="display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline">
+      <b style="letter-spacing:.1em;color:var(--ink-dim)">${esc(t.sym)}</b><span class="num" style="font-size:28px;font-weight:600">${px(t.sym, t.mark)}</span>
+      <span class="chip">Bid <b>${px(t.sym, t.bid)}</b></span><span class="chip">Ask <b>${px(t.sym, t.ask)}</b></span>
+      <span class="chip">24h <b class="${cls(t.chg)}">${pct(t.chg)}</b></span><span class="chip">Funding <b>${pct(t.fund, 4)}</b> ${fundLbl(t.sym)}</span></div>
+      <div class="note">${esc(t.desc || "")} · 1 contract = ${fmt(t.cv, 6).replace(/\.?0+$/, "")} ${esc(t.und || "")} · Delta allows up to ${fmt(t.lev, 0)}x</div></div>`
+    : `<div class="box empty">${T.size ? `${esc(ticket.sym)} isn't among Delta's live perpetuals. Pick a market from the list.` : "Waiting for live prices"}</div>`;
+  const o = previewOrder(1);
+  $("pt-prev").innerHTML = o ? `<div class="msg">Buying fills at the ask, selling at the bid, about <b class="num">${px(ticket.sym, o.price)}</b>.
+    Notional <b class="num">${cash(o.notional, 2)}</b>, margin <b class="num">${cash(o.margin, 2)}</b>, loss at the stop about <b class="num">${o.risk ? cash(o.risk, 2) : "—"}</b> (limit ${cash(riskCap())}), fee about <b class="num">${cash(o.fee, 2)}</b> a side.</div>` : "";
+  $("pt-msg").innerHTML = ptMsg ? `<div class="msg ${ptMsg.bad ? "bad" : "good"}">${esc(ptMsg.text)}</div>` : "";
+  $("pt-lim").innerHTML = lrow("Margin in use", marginUsed(), deployable(), v => cash(v)) + lrow("Open positions", paper.length, guards.maxOpen, v => v) +
+    lrow("Trades today", tradesToday(), guards.maxTrades, v => v) + lrow("Loss today", Math.max(0, -realisedToday()), dailyLimit(), v => cash(v)) +
+    `<div class="pill ${halted ? "halted" : "armed"}">DESK IS ${halted ? "HALTED" : "ARMED"}</div>`;
+  const mtm = paper.reduce((a, p) => a + (openPnl(p) || 0), 0);
+  $("pt-mtm").innerHTML = paper.length ? `<span class="num ${cls(mtm)}">${money(mtm)}</span>` : "";
+  const key = paper.map(p => p.id).join();
+  if (full || key !== ptKey){
+    ptKey = key;
+    $("pt-pos").innerHTML = paper.length ? `<div class="scroll"><table><thead><tr><th>Market</th><th>Side</th><th class="n">Contracts</th><th class="n">Entry</th><th class="n">Now</th><th class="n">Stop / target</th><th>Strategy</th><th class="n">P&amp;L</th><th></th></tr></thead><tbody>` +
+      paper.map(p => `<tr><td>${esc(p.sym)}</td><td class="${p.d > 0 ? "up" : "dn"}">${p.d > 0 ? "Long" : "Short"} ${fmt(p.lev, 0)}x</td><td class="n">${fmt(p.qty, 0)}</td>
+        <td class="n">${px(p.sym, p.entry)}</td><td class="n" data-now="${p.id}"></td><td class="n">${px(p.sym, p.stopPx)} / ${p.tgtPx ? px(p.sym, p.tgtPx) : "—"}</td>
+        <td class="${p.tag === "discretionary" ? "tag-d" : ""}" style="white-space:normal">${esc(p.tagName)}</td><td class="n" data-pnl="${p.id}"></td>
+        <td><button class="rm" type="button" data-close="${p.id}">Close</button></td></tr>`).join("") +
+      `</tbody></table></div><div class="note">Paper stops and targets trigger on Delta's mark price and fill there. Closing by hand fills at the bid or ask. Fees are included; funding is not.</div>`
+      : `<div class="empty">No open paper positions. Use the ticket to place one. Nothing here reaches Delta.</div>`;
+  }
+  paper.forEach(p => {
+    const tt = T.get(p.sym), v = openPnl(p), a = document.querySelector(`[data-pnl="${p.id}"]`), b = document.querySelector(`[data-now="${p.id}"]`);
+    if (a){ a.textContent = v === null ? "—" : money(v); a.className = "n " + cls(v); }
+    if (b) b.textContent = tt ? px(p.sym, tt.mark) : "—";
+  });
+}
+
+// ---------- tab: journal ----------
+function renderJournal(){
+  if (tab !== "journal") return;
+  const sum = a => a.reduce((x, y) => x + y.pnl, 0);
+  const ruled = blotter.filter(b => b.followed), free = blotter.filter(b => !b.followed);
+  const by = {};
+  blotter.forEach(b => { const k = b.tagName || b.tag; by[k] = by[k] || {n: 0, pnl: 0, w: 0, d: !b.followed}; by[k].n++; by[k].pnl += b.pnl; if (b.pnl > 0) by[k].w++; });
+  const log = events.length ? `<h2>Desk log</h2><div class="scroll"><table><tbody>${events.slice().reverse().slice(0, 50).map(e => `<tr><td style="width:130px;color:var(--muted)">${when(e.at)}</td><td style="white-space:normal">${esc(e.text)}</td></tr>`).join("")}</tbody></table></div>` : "";
+  const live = `<h2 style="margin-top:22px">Going live</h2><div class="box" style="font-size:13px">This desk never places orders. Trading for real on Delta needs an API key, and a key that can trade should live on a server you control, never in a web page. Until then, paper trades here show whether the rules hold up with live prices.</div>`;
+  if (!blotter.length){
+    $("tab-journal").innerHTML = `<div style="margin-top:16px" class="box">Nothing closed yet. Close a paper position and it lands here, with the strategy it came from.<br><br>
+      The number worth watching here isn't P&amp;L. It's the share of trades that followed a written rule.</div>${log}${live}`;
+    return;
+  }
+  const rate = ruled.length / blotter.length * 100;
+  $("tab-journal").innerHTML = `<h2 style="margin-top:16px">Discipline <button class="rm" type="button" data-rd="j-clear" style="float:right">Clear journal</button></h2>
+    <div class="stats">${stat("Followed a written rule", fmt(rate, 0) + "%", rate >= 80 ? "up" : "")}${stat("P&amp;L from rules", money(sum(ruled)), cls(sum(ruled)))}
+      ${stat("P&amp;L from discretion", money(sum(free)), cls(sum(free)))}${stat("Closed trades", blotter.length)}${stat("Win rate", fmt(blotter.filter(b => b.pnl > 0).length / blotter.length * 100, 0) + "%")}
+      ${stat("Today", money(realisedToday()), cls(realisedToday()))}</div>
+    <h2>Equity of closed paper trades</h2><div class="chart" style="margin-bottom:14px"><svg class="gsvg" id="j-eq" role="img" aria-label="Cumulative profit of closed paper trades"></svg></div>
+    <h2>By strategy</h2><div class="scroll" style="margin-bottom:14px"><table><thead><tr><th>Strategy</th><th class="n">Trades</th><th class="n">Hit rate</th><th class="n">Net P&amp;L</th></tr></thead><tbody>
+      ${Object.entries(by).map(([k, v]) => `<tr><td class="${v.d ? "tag-d" : ""}">${esc(k)}</td><td class="n">${v.n}</td><td class="n">${fmt(v.w / v.n * 100, 0)}%</td><td class="n ${cls(v.pnl)}">${money(v.pnl)}</td></tr>`).join("")}</tbody></table></div>
+    <h2>Closed trades</h2><div class="scroll"><table><thead><tr><th>Closed</th><th>Market</th><th>Side</th><th class="n">Contracts</th><th class="n">In</th><th class="n">Out</th><th>Exit</th><th>Strategy</th><th class="n">P&amp;L</th></tr></thead><tbody>
+      ${blotter.slice().reverse().map(b => `<tr><td>${when(b.closedAt)}</td><td>${esc(b.sym)}</td><td class="${b.d > 0 ? "up" : "dn"}">${b.d > 0 ? "Long" : "Short"}</td><td class="n">${fmt(b.qty, 0)}</td>
+        <td class="n">${px(b.sym, b.entry)}</td><td class="n">${px(b.sym, b.exit)}</td><td>${esc(b.reason)}</td><td class="${b.followed ? "" : "tag-d"}" style="white-space:normal">${esc(b.tagName)}</td>
+        <td class="n ${cls(b.pnl)}">${money(b.pnl)}</td></tr>`).join("")}</tbody></table></div>${log}${live}`;
+  let eq = 0; svgInto("j-eq", 200, equitySvg([0].concat(blotter.map(b => eq += b.pnl))));
+}
+
+// ---------- analysis tabs (Overview, Technicals, Fibonacci, Charts, History, Signal test, Ask) ----------
+// =====================================================================
+// Analysis tabs: Overview, Technicals, Fibonacci, Charts, History, Signal test, Ask
+// History comes from data/<SYMBOL>_<tf>.json when the page is hosted (refreshed by a
+// scheduled job), topped up straight from Delta's candles API when the browser can reach it.
+// =====================================================================
+const CORE = ["BTCUSD", "PAXGUSD", "XAUTUSD", "SILVERUSD"];
+const TFS = [["1m",60,"1 min"],["3m",180,"3 min"],["5m",300,"5 min"],["15m",900,"15 min"],["30m",1800,"30 min"],
+  ["1h",3600,"1 hour"],["2h",7200,"2 hours"],["4h",14400,"4 hours"],["6h",21600,"6 hours"],["1d",86400,"1 day"],["1w",604800,"1 week"]];
+const TFSEC = {}, TFNAME = {};
+TFS.forEach(([k, s, n]) => { TFSEC[k] = s; TFNAME[k] = n; });
+const TFKEYS = TFS.map(x => x[0]);
+const NBARS = 500;
+const AN_TABS = ["overview", "technicals", "fib", "charts", "history", "signal", "ask"];
+const BARS = new Map();
+let anTf = load("an.tf", "1h"); if (!TFSEC[anTf]) anTf = "1h";
+let fibLb = load("an.fibLb", 200);
+let sigCfg = Object.assign({sig: "dir_up", h: 5}, load("an.sig", {}));
+let histAll = false, anDirty = true;
+const askLog = [];
+
+// ---------- loading bars ----------
+const bk = (s, tf) => s + "|" + tf;
+function barRec(s, tf){
+  let r = BARS.get(bk(s, tf));
+  if (!r){ r = {bars: [], saved: null, live: false, err: null, p: null, at: 0, ver: 0}; BARS.set(bk(s, tf), r); }
+  return r;
+}
+function toBar(a){
+  return Array.isArray(a) ? {t: +a[0], o: +a[1], h: +a[2], l: +a[3], c: +a[4], v: +(a[5] || 0)}
+    : {t: +a.time, o: +a.open, h: +a.high, l: +a.low, c: +a.close, v: +(a.volume || 0)};
+}
+const okBar = b => [b.t, b.o, b.h, b.l, b.c].every(Number.isFinite) && b.c > 0 && b.h >= b.l;
+function mergeBars(a, b){
+  const m = new Map(); a.forEach(x => m.set(x.t, x)); b.forEach(x => m.set(x.t, x));
+  return [...m.values()].sort((x, y) => x.t - y.t).slice(-1000);
+}
+async function savedBars(s, tf){
+  if (!/^https?:$/.test(location.protocol)) return null;
+  try {
+    const r = await fetch(`data/${encodeURIComponent(s)}_${tf}.json`, {cache: "no-cache"});
+    if (!r.ok) return null;
+    const j = await r.json();
+    const bars = (j.candles || []).map(toBar).filter(okBar).sort((x, y) => x.t - y.t);
+    return bars.length ? {bars, updated: j.updated ? Date.parse(j.updated) : null} : null;
+  } catch(e){ return null; }
+}
+async function deltaBars(s, tf, fromT){
+  const sec = TFSEC[tf], now = Math.floor(Date.now()/1000);
+  let out = [], end = now;
+  const stop = fromT ? fromT - sec : now - sec * (NBARS + 3);
+  for (let k = 0; k < 4 && end > stop; k++){
+    const r = await getJSON(`/v2/history/candles?resolution=${tf}&symbol=${encodeURIComponent(s)}&start=${stop}&end=${end}`);
+    const got = (r || []).map(toBar).filter(okBar);
+    if (!got.length) break;
+    out = mergeBars(got, out);
+    const first = out[0].t;
+    if (first <= stop + sec || got.length < 2) break;
+    end = first - 1;
+  }
+  return out;
+}
+const freshFor = tf => Math.min(TFSEC[tf] * 1000, 120000);
+function needBars(s, tf){
+  const r = barRec(s, tf);
+  if (r.p) return r.p;
+  const age = Date.now() - r.at;
+  if (r.at && (r.bars.length ? age < freshFor(tf) : age < 20000)) return Promise.resolve(r);
+  r.p = (async () => {
+    try {
+      if (!r.bars.length){
+        const sv = await savedBars(s, tf);
+        if (sv){ r.bars = sv.bars; r.saved = sv.updated || Date.now(); }
+      }
+      try {
+        const last = r.bars.length ? r.bars[r.bars.length - 1].t : null;
+        const fresh = await deltaBars(s, tf, last);
+        if (fresh.length) r.bars = mergeBars(r.bars, fresh);
+        r.live = true; r.err = r.bars.length ? null : "Delta returned no candles for this timeframe";
+      } catch(e){
+        r.live = false;
+        if (!r.bars.length) r.err = e.message || "request failed";
+      }
+    } finally {
+      r.at = Date.now(); r.p = null; r.ver++; anDirty = true;
+    }
+    return r;
+  })();
+  return r.p;
+}
+// The bar still forming is moved by the live ticker, so readings follow the price between candle refreshes.
+function liveBars(s, tf){
+  const b = barRec(s, tf).bars; if (!b.length) return b;
+  const t = T.get(s); const p = t ? (t.close ?? t.mark) : null;
+  if (!p || !t.at || Date.now() - t.at > 120000) return b;
+  const sec = TFSEC[tf], now = Math.floor(Date.now()/1000), last = b[b.length - 1];
+  if (now < last.t + sec) {
+    const out = b.slice(); out[out.length - 1] = Object.assign({}, last, {c: p, h: Math.max(last.h, p), l: Math.min(last.l, p)}); return out;
+  }
+  if (tf !== "1w" && now < last.t + 2 * sec){
+    const out = b.slice(); out.push({t: last.t + sec, o: last.c, h: Math.max(last.c, p), l: Math.min(last.c, p), c: p, v: 0}); return out;
+  }
+  return b;
+}
+const CALC = new Map();
+function series(s, tf){
+  const r = barRec(s, tf), b = liveBars(s, tf);
+  if (b.length < 30) return null;
+  const key = r.ver + "|" + b.length + "|" + b[b.length - 1].c + "|" + b[b.length - 1].t;
+  const c = CALC.get(bk(s, tf));
+  if (c && c.key === key) return c.I;
+  const I = calc(b, tf); CALC.set(bk(s, tf), {key, I});
+  return I;
+}
+
+// ---------- indicator maths ----------
+const nn = x => x !== null && x !== undefined && Number.isFinite(x);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+function rma(src, n){ // Wilder smoothing, seeded with a simple average
+  const o = new Array(src.length).fill(null); let s = null, cnt = 0, sum = 0;
+  for (let i = 0; i < src.length; i++){
+    const x = src[i]; if (!nn(x)) { if (s !== null) o[i] = null; continue; }
+    if (s === null){ sum += x; cnt++; if (cnt === n){ s = sum/n; o[i] = s; } }
+    else { s = (s*(n-1) + x)/n; o[i] = s; }
+  }
+  return o;
+}
+function emaS(src, n){
+  const o = new Array(src.length).fill(null), k = 2/(n+1); let e = null, cnt = 0, sum = 0;
+  for (let i = 0; i < src.length; i++){
+    const x = src[i]; if (!nn(x)) continue;
+    if (e === null){ sum += x; cnt++; if (cnt === n){ e = sum/n; o[i] = e; } }
+    else { e = x*k + e*(1-k); o[i] = e; }
+  }
+  return o;
+}
+function smaS(src, n){
+  const o = new Array(src.length).fill(null); let sum = 0, cnt = 0;
+  for (let i = 0; i < src.length; i++){
+    const x = src[i];
+    if (nn(x)){ sum += x; cnt++; } else { sum = 0; cnt = 0; continue; }
+    if (cnt > n){ sum -= src[i-n]; cnt = n; }
+    if (cnt === n) o[i] = sum/n;
+  }
+  return o;
+}
+function rollMax(a, n, i, off = 0){ const e = i - off; if (e - n + 1 < 0) return null; let m = -Infinity; for (let j = e-n+1; j <= e; j++) m = Math.max(m, a[j]); return m; }
+function rollMin(a, n, i, off = 0){ const e = i - off; if (e - n + 1 < 0) return null; let m = Infinity; for (let j = e-n+1; j <= e; j++) m = Math.min(m, a[j]); return m; }
+
+function calc(b, tf){
+  const N = b.length, t = b.map(x => x.t), o = b.map(x => x.o), h = b.map(x => x.h), l = b.map(x => x.l), c = b.map(x => x.c), v = b.map(x => x.v || 0);
+  const tr = b.map((x, i) => i ? Math.max(x.h - x.l, Math.abs(x.h - c[i-1]), Math.abs(x.l - c[i-1])) : null);
+  const e20 = emaS(c, 20), e50 = emaS(c, 50), e200 = emaS(c, 200), e12 = emaS(c, 12), e26 = emaS(c, 26);
+  const macd = c.map((_, i) => nn(e12[i]) && nn(e26[i]) ? e12[i] - e26[i] : null);
+  const msig = emaS(macd, 9);
+  const mhist = macd.map((m, i) => nn(m) && nn(msig[i]) ? m - msig[i] : null);
+  const ppo = macd.map((m, i) => nn(m) ? m / e26[i] * 100 : null);
+  const ups = c.map((x, i) => i ? Math.max(x - c[i-1], 0) : null), dns = c.map((x, i) => i ? Math.max(c[i-1] - x, 0) : null);
+  const au = rma(ups, 14), ad = rma(dns, 14);
+  const rsi = au.map((u, i) => nn(u) && nn(ad[i]) ? (ad[i] === 0 ? 100 : 100 - 100/(1 + u/ad[i])) : null);
+  const mid = smaS(c, 20), bu = [], bl = [], bw = [], pb = [];
+  for (let i = 0; i < N; i++){
+    if (!nn(mid[i])){ bu[i] = bl[i] = bw[i] = pb[i] = null; continue; }
+    let s2 = 0; for (let j = i-19; j <= i; j++) s2 += (c[j] - mid[i])**2;
+    const sd = Math.sqrt(s2/20); bu[i] = mid[i] + 2*sd; bl[i] = mid[i] - 2*sd;
+    bw[i] = (bu[i] - bl[i]) / mid[i] * 100; pb[i] = bu[i] > bl[i] ? (c[i] - bl[i]) / (bu[i] - bl[i]) * 100 : 50;
+  }
+  const dHi = [], dLo = [], dPos = [], dHiP = [], dLoP = [];
+  for (let i = 0; i < N; i++){
+    dHi[i] = rollMax(h, 20, i); dLo[i] = rollMin(l, 20, i);
+    dPos[i] = nn(dHi[i]) ? (dHi[i] > dLo[i] ? (c[i] - dLo[i]) / (dHi[i] - dLo[i]) * 100 : 50) : null;
+    dHiP[i] = rollMax(h, 20, i, 1); dLoP[i] = rollMin(l, 20, i, 1);
+  }
+  const atr14 = rma(tr, 14), atr10 = rma(tr, 10), atr20 = rma(tr, 20);
+  const pdm = b.map((x, i) => { if (!i) return null; const u = x.h - h[i-1], d = l[i-1] - x.l; return u > d && u > 0 ? u : 0; });
+  const mdm = b.map((x, i) => { if (!i) return null; const u = x.h - h[i-1], d = l[i-1] - x.l; return d > u && d > 0 ? d : 0; });
+  const sp = rma(pdm, 14), sm = rma(mdm, 14);
+  const pdi = atr14.map((a, i) => nn(a) && a > 0 && nn(sp[i]) ? 100 * sp[i] / a : null);
+  const mdi = atr14.map((a, i) => nn(a) && a > 0 && nn(sm[i]) ? 100 * sm[i] / a : null);
+  const dx = pdi.map((p, i) => nn(p) && nn(mdi[i]) && p + mdi[i] > 0 ? 100 * Math.abs(p - mdi[i]) / (p + mdi[i]) : (nn(p) ? 0 : null));
+  const adx = rma(dx, 14);
+  // Supertrend (10, 3)
+  const st = new Array(N).fill(null), stDir = new Array(N).fill(null);
+  let fu = null, fl = null, dir = 1;
+  for (let i = 0; i < N; i++){
+    if (!nn(atr10[i])) continue;
+    const hl2 = (h[i] + l[i]) / 2, ubs = hl2 + 3*atr10[i], lbs = hl2 - 3*atr10[i];
+    if (fu === null){ fu = ubs; fl = lbs; dir = c[i] >= hl2 ? 1 : -1; }
+    else {
+      fu = (ubs < fu || c[i-1] > fu) ? ubs : fu;
+      fl = (lbs > fl || c[i-1] < fl) ? lbs : fl;
+      if (dir === 1 && c[i] < fl) dir = -1; else if (dir === -1 && c[i] > fu) dir = 1;
+    }
+    st[i] = dir === 1 ? fl : fu; stDir[i] = dir;
+  }
+  // Choppiness (14)
+  const chop = new Array(N).fill(null);
+  for (let i = 14; i < N; i++){
+    let s = 0; for (let j = i-13; j <= i; j++) s += tr[j];
+    const rng = rollMax(h, 14, i) - rollMin(l, 14, i);
+    chop[i] = rng > 0 ? 100 * Math.log10(s / rng) / Math.log10(14) : null;
+  }
+  // Stochastic (14, 3, 3)
+  const raw = c.map((x, i) => { const hh = rollMax(h, 14, i), ll = rollMin(l, 14, i); return nn(hh) ? (hh > ll ? (x - ll) / (hh - ll) * 100 : 50) : null; });
+  const sk = smaS(raw, 3), sdd = smaS(sk, 3);
+  // Keltner (20, 1.5 x ATR 20)
+  const ku = e20.map((m, i) => nn(m) && nn(atr20[i]) ? m + 1.5*atr20[i] : null);
+  const kl = e20.map((m, i) => nn(m) && nn(atr20[i]) ? m - 1.5*atr20[i] : null);
+  const sq = c.map((_, i) => nn(bu[i]) && nn(ku[i]) ? (bu[i] < ku[i] && bl[i] > kl[i]) : null);
+  // Volume
+  const hasVol = v.some(x => x > 0);
+  const obv = []; let ob = 0;
+  for (let i = 0; i < N; i++){ if (i) ob += c[i] > c[i-1] ? v[i] : c[i] < c[i-1] ? -v[i] : 0; obv[i] = hasVol ? ob : null; }
+  const tp = b.map(x => (x.h + x.l + x.c) / 3);
+  const mfi = new Array(N).fill(null);
+  if (hasVol) for (let i = 14; i < N; i++){
+    let pos = 0, neg = 0;
+    for (let j = i-13; j <= i; j++){ const f2 = tp[j] * v[j]; if (tp[j] > tp[j-1]) pos += f2; else if (tp[j] < tp[j-1]) neg += f2; }
+    mfi[i] = neg === 0 ? (pos === 0 ? 50 : 100) : 100 - 100/(1 + pos/neg);
+  }
+  const vavg = smaS(v, 20);
+  const vwap = new Array(N).fill(null);
+  if (hasVol && TFSEC[tf] < 86400){
+    let pv = 0, vv = 0, day = null;
+    for (let i = 0; i < N; i++){
+      const d = Math.floor(t[i] / 86400);
+      if (d !== day){ day = d; pv = 0; vv = 0; }
+      pv += tp[i] * v[i]; vv += v[i]; vwap[i] = vv > 0 ? pv / vv : null;
+    }
+  }
+  // Direction: six indicators, each scored -1..+1, averaged and scaled to -100..+100
+  const dirS = new Array(N).fill(null);
+  for (let i = 0; i < N; i++){
+    if (![e20[i], e50[i], mhist[i], rsi[i], stDir[i], pdi[i], mdi[i], dPos[i]].every(nn)) continue;
+    const emaPart = ((c[i] > e20[i] ? 1 : -1) + (e20[i] > e50[i] ? 1 : -1) + (nn(e200[i]) ? (e50[i] > e200[i] ? 1 : -1) : 0)) / (nn(e200[i]) ? 3 : 2);
+    const parts = [emaPart, ((mhist[i] > 0 ? 1 : -1) + (macd[i] > 0 ? 1 : -1)) / 2, clamp((rsi[i] - 50) / 20, -1, 1),
+      stDir[i], clamp((pdi[i] - mdi[i]) / 20, -1, 1), clamp((dPos[i] - 50) / 50, -1, 1)];
+    dirS[i] = Math.round(parts.reduce((a, x) => a + x, 0) / 6 * 100);
+  }
+  return {N, tf, b, t, o, h, l, c, v, tr, e20, e50, e200, macd, msig, mhist, ppo, rsi, mid, bu, bl, bw, pb, dHi, dLo, dPos, dHiP, dLoP,
+    atr: atr14, pdi, mdi, adx, st, stDir, chop, sk, sd: sdd, ku, kl, sq, obv, mfi, vavg, vwap, hasVol, dir: dirS};
+}
+function bwPctile(I, i, look = 250){
+  if (!nn(I.bw[i])) return null;
+  const a = []; for (let j = Math.max(0, i - look + 1); j <= i; j++) if (nn(I.bw[j])) a.push(I.bw[j]);
+  return a.length < 20 ? null : a.filter(x => x <= I.bw[i]).length / a.length * 100;
+}
+function character(adxV, chopV){
+  const a = !nn(adxV) ? "unsure" : adxV >= 25 ? "trend" : adxV <= 20 ? "range" : "unsure";
+  const k = !nn(chopV) ? "unsure" : chopV <= 38.2 ? "trend" : chopV >= 61.8 ? "range" : "unsure";
+  let ch = "MIXED", why;
+  if (a === "trend" && k === "trend"){ ch = "TRENDING"; why = "both agree there is a trend"; }
+  else if (a === "range" && k === "range"){ ch = "SIDEWAYS"; why = "both agree it is ranging"; }
+  else if (a === "unsure" && k === "unsure") why = "neither is sure";
+  else if (a !== "unsure" && k !== "unsure") why = `they disagree: ADX says ${a}, Choppiness says ${k}`;
+  else why = `one says ${a === "unsure" ? k : a}, the other is not sure`;
+  return {ch, why: `ADX ${fmt(adxV, 0)}, Choppiness ${fmt(chopV, 0)} - ${why}`};
+}
+function regimeAt(I, i){
+  const p = bwPctile(I, i), adxV = I.adx[i];
+  const rising = nn(I.bw[i]) && nn(I.bw[i-5]) && I.bw[i] > I.bw[i-5];
+  let r;
+  if (nn(p) && p >= 90 && rising) r = "VOL EXPANDING";
+  else if (nn(adxV) && adxV >= 25) r = I.pdi[i] >= I.mdi[i] ? "TRENDING UP" : "TRENDING DOWN";
+  else if (nn(adxV) && adxV < 20) r = "QUIET RANGE";
+  else r = "TRANSITION";
+  if (nn(p) && p <= 20) r += " · squeeze";
+  return r;
+}
+function readAt(I, i = I.N - 1){
+  const d = I.dir[i], {ch, why} = character(I.adx[i], I.chop[i]);
+  let reading;
+  if (!nn(d)) reading = "Not enough bars";
+  else if (ch === "TRENDING") reading = d >= 20 ? "Trending up" : d <= -20 ? "Trending down" : "Trending, direction unclear";
+  else if (ch === "SIDEWAYS") reading = d >= 20 ? "Sideways, leaning up" : d <= -20 ? "Sideways, leaning down" : "Sideways";
+  else reading = d >= 20 ? "Unclear, leaning up" : d <= -20 ? "Unclear, leaning down" : "Unclear";
+  return {dir: d, ch, why, reading, regime: regimeAt(I, i)};
+}
+
+
+// ---------- shared UI ----------
+const tfLabel = tf => TFNAME[tf] || tf;
+function tWhen(ts, tf){
+  const d = new Date(ts * 1000);
+  if (TFSEC[tf] >= 86400) return d.toLocaleDateString("en-CA");
+  return d.toLocaleString("en-IN", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false});
+}
+function anPx(v){ return px(sel, v); }
+function srcText(r){
+  if (r.err && !r.bars.length) return `couldn't load: ${esc(r.err)}`;
+  const parts = [];
+  if (r.saved) parts.push(`saved copy updated ${when(r.saved)}`);
+  if (r.live) parts.push("live from Delta");
+  else if (r.saved) parts.push("live top-up not reachable");
+  return parts.join(" + ") || "loading";
+}
+function anBar(){
+  const others = sel && !CORE.includes(sel) ? `<button type="button" class="sy on" data-an-sym="${esc(sel)}">${esc(sel)}</button>` : "";
+  return `<div class="anbar"><span class="k">MARKET</span>
+    ${CORE.map(s => `<button type="button" class="sy" data-an-sym="${s}">${s}</button>`).join("")}${others}
+    <input class="an-q" list="symlist" placeholder="Other market" autocomplete="off" aria-label="Other market">
+  </div><div class="an-note"></div>`;
+}
+function updAnBar(el){
+  el.querySelectorAll("[data-an-sym]").forEach(b => b.classList.toggle("on", b.dataset.anSym === sel));
+  const r = barRec(sel, anTf), n = el.querySelector(".an-note");
+  if (n) n.innerHTML = `${esc(sel)} · ${r.bars.length} ${tfLabel(anTf)} bars · ${srcText(r)}${CORE.includes(sel) ? "" : " · only BTCUSD, PAXGUSD, XAUTUSD and SILVERUSD have a saved copy"}`;
+}
+function tfRow(cur, attr = "data-an-tf"){
+  return `<div class="tfrow">${TFKEYS.map(k => `<button type="button" ${attr}="${k}" class="${k === cur ? "on" : ""}">${tfLabel(k)}</button>`).join("")}</div>`;
+}
+function waitMsg(r){
+  if (r.err && !r.bars.length) return `<div class="banner">Couldn't load ${esc(sel)} ${tfLabel(anTf)} candles: ${esc(r.err)}. <button type="button" class="btn" data-an="retry">Try again</button></div>`;
+  if (r.bars.length && r.bars.length < 30) return `<div class="empty">Only ${r.bars.length} bars exist for this timeframe, too few to read.</div>`;
+  return `<div class="empty">Loading ${tfLabel(anTf)} candles…</div>`;
+}
+function renderAn(force){
+  if (!AN_TABS.includes(tab)) return;
+  const el = $("tab-" + tab);
+  if (!el.querySelector(".anbar") || el.dataset.sym !== sel){
+    el.innerHTML = anBar() + `<div class="anbody" id="anb-${tab}"></div>`; el.dataset.sym = sel; force = true;
+  }
+  updAnBar(el);
+  ({overview: rOverview, technicals: rTech, fib: rFib, charts: rCharts, history: rHistory, signal: rSignal, ask: rAsk})[tab](force);
+}
+
+// ---------- Overview ----------
+function rOverview(){
+  TFKEYS.forEach(k => needBars(sel, k));
+  const rows = [], dirs = [];
+  TFKEYS.forEach(k => {
+    const r = barRec(sel, k), I = series(sel, k);
+    if (!I){ rows.push(`<tr><td class="m">${k}</td><td colspan="5" class="s-mu">${r.err && !r.bars.length ? "couldn't load" : r.bars.length ? `only ${r.bars.length} bars` : "loading…"}</td></tr>`); return; }
+    const R = readAt(I);
+    if (nn(R.dir)) dirs.push(R.dir);
+    const pos = nn(R.dir) ? (R.dir + 100) / 2 : 50;
+    rows.push(`<tr class="${k === anTf ? "sel" : ""}"><td class="m">${k}</td><td>${esc(R.reading)}</td>
+      <td style="white-space:nowrap"><span class="dirbar"><i style="left:${pos}%"></i></span><b class="n ${cls(R.dir)}">${nn(R.dir) ? (R.dir > 0 ? "+" : "") + R.dir : "—"}</b></td>
+      <td><span class="chr ${R.ch === "TRENDING" ? "tr" : R.ch === "SIDEWAYS" ? "sw" : ""}">${R.ch}</span></td>
+      <td>${esc(R.why)}</td><td style="white-space:nowrap">${esc(R.regime)}</td></tr>`);
+  });
+  const up = dirs.filter(d => d >= 20).length, dn = dirs.filter(d => d <= -20).length;
+  const avg = dirs.length ? dirs.reduce((a, x) => a + x, 0) / dirs.length : null;
+  $("anb-overview").innerHTML = `
+    <div class="sumbox"><div class="a">${dirs.length ? `${up} of ${dirs.length} timeframes lean up, ${dn ? dn + " lean down" : "none lean down"}` : TFKEYS.every(k => barRec(sel, k).err && !barRec(sel, k).bars.length) ? `Couldn't load ${esc(sel)} candles from Delta or the saved copy. <button type="button" class="btn" data-an="retry">Try again</button>` : "Loading timeframes…"}</div>
+      ${dirs.length ? `<div class="b">Average direction across the ${dirs.length} readable timeframes: <b class="n ${cls(avg)}">${(avg > 0 ? "+" : "") + fmt(avg, 1)}</b> on a −100…+100 scale.</div>` : ""}</div>
+    <div class="tw"><table class="ov"><thead><tr><th>TF</th><th>READING</th><th>DIRECTION</th><th>CHARACTER</th><th>WHY</th><th>REGIME</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>
+    <div class="prose">
+      <p><b>Two separate questions.</b> <i>Direction</i> combines six indicators (EMA 20/50/200 stack, MACD, RSI, Supertrend, +DI against −DI, and where price sits in its 20-bar range) and says which way they lean. <i>Character</i> comes from ADX and the Choppiness Index and says whether the market is going anywhere at all. They're shown apart so you can see which half is driving the reading.</p>
+      <p><b>Character is only called when both agree.</b> ADX of 25 or more reads as trend and 20 or less as range; Choppiness under 38.2 reads as trend and over 61.8 as range. TRENDING and SIDEWAYS need both; anything else is MIXED.</p>
+      <p class="sm">The last bar is still forming and moves with the live price. The direction score is a summary of what the indicators say, not a forecast; the Signal test tab shows how it has actually done on this market's history.</p>
+    </div>`;
+}
+
+// ---------- Technicals ----------
+function card(k, v, s, sc, d){ return `<div class="tcard"><div class="k">${k}</div><div class="v">${v}</div>${s ? `<div class="s ${sc || ""}">${s}</div>` : ""}${d ? `<div class="d">${d}</div>` : ""}</div>`; }
+function pivotsFor(tf){
+  const D = barRec(sel, "1d").bars; if (D.length < 3) return null;
+  const nowS = Date.now()/1000;
+  const done = D.filter(x => x.t + 86400 <= nowS);
+  let H, L, C, from, label;
+  if (TFSEC[tf] < 86400){
+    const p = done[done.length - 1]; if (!p) return null; H = p.h; L = p.l; C = p.c; from = p.t; label = "previous day";
+  } else {
+    const per = tf === "1d" ? 7 * 86400 : null;
+    const key = x => { const d = new Date(x.t * 1000); return per ? Math.floor((x.t - 4*86400) / per) : d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+    const cur = key({t: nowS}); const prev = done.filter(x => key(x) < cur); if (!prev.length) return null;
+    const pk = key(prev[prev.length - 1]); const g = prev.filter(x => key(x) === pk);
+    H = Math.max(...g.map(x => x.h)); L = Math.min(...g.map(x => x.l)); C = g[g.length - 1].c; from = g[0].t; label = per ? "previous week" : "previous month";
+  }
+  const P = (H + L + C) / 3;
+  return {label, from, lv: [["R3", H + 2*(P - L)], ["R2", P + (H - L)], ["R1", 2*P - L], ["P", P], ["S1", 2*P - H], ["S2", P - (H - L)], ["S3", L - 2*(H - P)]]};
+}
+function techCards(I){
+  const i = I.N - 1, c = I.c[i], R = readAt(I, i), out = [];
+  const bwp = bwPctile(I, i);
+  out.push(card("REGIME", esc(R.regime), "", "", `${I.N} ${tfLabel(I.tf)} bars`));
+  const adxV = I.adx[i], trendS = !nn(adxV) ? "" : adxV >= 25 ? (I.pdi[i] >= I.mdi[i] ? "TRENDING UP" : "TRENDING DOWN") : adxV <= 20 ? "WEAK TREND" : "BUILDING";
+  out.push(card("ADX (14)", fmt(adxV, 1), trendS, adxV >= 25 ? (I.pdi[i] >= I.mdi[i] ? "s-up" : "s-dn") : "s-mu", `+DI ${fmt(I.pdi[i], 1)} · −DI ${fmt(I.mdi[i], 1)}`));
+  const r = I.rsi[i];
+  out.push(card("RSI (14)", fmt(r, 0), r >= 70 ? "AT HIGH" : r <= 30 ? "AT LOW" : r >= 50 ? "ABOVE 50" : "BELOW 50", r >= 70 || r <= 30 ? "s-hi" : r >= 50 ? "s-up" : "s-dn", "overbought >70 · oversold <30"));
+  const hst = I.mhist[i];
+  out.push(card("MACD (12/26/9)", fmt(hst, decs(sel)), hst >= 0 ? "ABOVE SIGNAL" : "BELOW SIGNAL", hst >= 0 ? "s-up" : "s-dn", `histogram · line ${fmt(I.macd[i], decs(sel))} · PPO ${pct(I.ppo[i], 2)}`));
+  const bwRise = nn(I.bw[i-5]) ? I.bw[i] > I.bw[i-5] * 1.03 ? "EXPANDING" : I.bw[i] < I.bw[i-5] * 0.97 ? "CONTRACTING" : "STEADY" : "";
+  out.push(card("BOLLINGER (20,2)", pct(I.bw[i], 1, false), bwRise, bwRise === "EXPANDING" ? "s-dn" : "s-mu", `bandwidth · ${nn(bwp) ? fmt(bwp, 0) + "th pctile of the last 250 bars" : "—"}`));
+  out.push(card("%B", pct(I.pb[i], 0, false), I.pb[i] > 100 ? "ABOVE UPPER BAND" : I.pb[i] < 0 ? "BELOW LOWER BAND" : "", I.pb[i] > 100 || I.pb[i] < 0 ? "s-hi" : "", "position within the bands"));
+  const dp = I.dPos[i];
+  out.push(card("DONCHIAN (20)", pct(dp, 0, false), dp >= 90 ? "AT HIGH" : dp <= 10 ? "AT LOW" : "MIDDLE", dp >= 90 || dp <= 10 ? "s-hi" : "s-mu", `${anPx(I.dLo[i])} – ${anPx(I.dHi[i])} · where price sits in its own range`));
+  out.push(card("ATR (14)", anPx(I.atr[i]), "", "", `${pct(I.atr[i] / c * 100, 2, false)} of price per ${tfLabel(I.tf)} bar`));
+  let flip = 0; for (let j = i; j > 0 && I.stDir[j] === I.stDir[i]; j--) flip++;
+  out.push(card("SUPERTREND (10,3)", anPx(I.st[i]), I.stDir[i] === 1 ? "TRENDING UP" : "TRENDING DOWN", I.stDir[i] === 1 ? "s-up" : "s-dn", `ATR band; flips are the signal · last flip ${flip} bars ago`));
+  const ch = I.chop[i];
+  out.push(card("CHOPPINESS (14)", fmt(ch, 1), ch <= 38.2 ? "TRENDING" : ch >= 61.8 ? "SIDEWAYS" : "MIXED", ch <= 38.2 ? "s-tr" : ch >= 61.8 ? "s-hi" : "s-mu", "<38 trending · >62 sideways · direction-blind"));
+  const k = I.sk[i];
+  out.push(card("STOCHASTIC (14,3,3)", fmt(k, 0), k >= 80 ? "OVERBOUGHT" : k <= 20 ? "OVERSOLD" : "NEUTRAL", k >= 80 || k <= 20 ? "s-hi" : "s-mu", `%K over %D ${fmt(I.sd[i], 0)} · where close sits in the 14-bar range`));
+  const e20 = I.e20[i], e50 = I.e50[i], e200 = I.e200[i];
+  let stack = "—", ss = "s-mu";
+  if (nn(e200)){
+    if (c > e20 && e20 > e50 && e50 > e200){ stack = "BULL ALIGNED"; ss = "s-up"; }
+    else if (c < e20 && e20 < e50 && e50 < e200){ stack = "BEAR ALIGNED"; ss = "s-dn"; }
+    else if (c > e200){ stack = "BULL MIXED"; ss = "s-up"; } else { stack = "BEAR MIXED"; ss = "s-dn"; }
+  } else if (nn(e50)){ stack = e20 > e50 ? "BULL (NO 200)" : "BEAR (NO 200)"; ss = e20 > e50 ? "s-up" : "s-dn"; }
+  out.push(card("EMA STACK", stack, stack, ss, `20 ${anPx(e20)} · 50 ${anPx(e50)} · 200 ${nn(e200) ? anPx(e200) : "needs 200 bars"}`));
+  out.push(card("KELTNER (20, 1.5×ATR)", anPx(I.e20[i]), I.sq[i] ? "SQUEEZE" : "NO SQUEEZE", I.sq[i] ? "s-hi" : "s-mu", `${anPx(I.kl[i])} – ${anPx(I.ku[i])} · squeeze = Bollinger inside this`));
+  if (I.hasVol){
+    const vr = nn(I.vavg[i]) && I.vavg[i] > 0 ? I.v[i] / I.vavg[i] : null;
+    out.push(card("VOLUME", fmt(vr, 2) + "×", vr >= 1.5 ? "HEAVY" : vr <= 0.5 ? "LIGHT" : "NORMAL", vr >= 1.5 ? "s-hi" : "s-mu", "this bar against its 20-bar average (bar still forming)"));
+    const ob = I.obv[i], ob20 = I.obv[i-20];
+    out.push(card("OBV (20-bar change)", nn(ob20) ? fmt(ob - ob20, 0) : "—", nn(ob20) ? (ob > ob20 ? "RISING" : ob < ob20 ? "FALLING" : "FLAT") : "", ob > ob20 ? "s-up" : ob < ob20 ? "s-dn" : "s-mu", "volume on up bars minus volume on down bars"));
+    const m = I.mfi[i];
+    out.push(card("MONEY FLOW (14)", fmt(m, 0), m >= 80 ? "OVERBOUGHT" : m <= 20 ? "OVERSOLD" : "NEUTRAL", m >= 80 || m <= 20 ? "s-hi" : "s-mu", "RSI weighted by volume"));
+    if (nn(I.vwap[i])) out.push(card("VWAP (UTC day)", anPx(I.vwap[i]), c >= I.vwap[i] ? "PRICE ABOVE" : "PRICE BELOW", c >= I.vwap[i] ? "s-up" : "s-dn", "volume-weighted average price since 00:00 UTC (5:30 IST)"));
+  }
+  return out.join("");
+}
+function rTech(){
+  needBars(sel, anTf); needBars(sel, "1d");
+  const r = barRec(sel, anTf), I = series(sel, anTf);
+  let body = tfRow(anTf);
+  if (!I) body += waitMsg(r);
+  else {
+    body += `<div class="tcards">${techCards(I)}</div>`;
+    const pv = pivotsFor(anTf), c = I.c[I.N - 1];
+    if (pv) body += `<div class="pivots"><div class="k">FLOOR PIVOTS · ${pv.label} from ${new Date(pv.from * 1000).toLocaleDateString("en-CA")}</div>
+      <div class="pv">${pv.lv.map(([k, v]) => `<div class="${k === "P" ? "p" : ""}"><small>${k}</small><b class="${c >= v ? "up" : "dn"}">${anPx(v)}</b></div>`).join("")}</div>
+      <div class="note">Green levels are below the current price, red levels above it.</div></div>`;
+    body += `<div class="note">${I.hasVol ? "Volume is Delta's traded volume for this perpetual, in contracts." : "Delta reports no volume for these bars, so volume indicators are left out."} Bars ${tWhen(I.t[0], anTf)} → ${tWhen(I.t[I.N - 1], anTf)}. Source: ${srcText(r)}.</div>`;
+  }
+  $("anb-technicals").innerHTML = body;
+}
+
+
+// ---------- canvas charts ----------
+const COL = {ink: "#DDE9EC", dim: "#A8C2CA", mut: "#7FA0AA", rule: "#254B57", grid: "rgba(37,75,87,.55)", ok: "#4FA97F", stop: "#C4574F",
+  blue: "#5B8FB0", amber: "#E5A63C", cyan: "#4FC3D9", pink: "#E26BA4", violet: "#9C8CE0", lime: "#A6C85A", white: "#F2F7F8"};
+const CH = {n: 200, end: null, hover: null, drag: null, key: ""};
+let chShow = load("an.ov", {"Close": true, "RSI": true, "Direction": true});
+function chRange(N){
+  const n = Math.max(10, Math.min(CH.n, N));
+  let e = CH.end === null ? N - 1 : CH.end;
+  e = clamp(e, Math.min(n - 1, N - 1), N - 1 + Math.floor(n / 3));
+  return {s: Math.max(0, e - n + 1), e, n: Math.min(n, e + 1)};
+}
+function niceNum(v){
+  const a = Math.abs(v);
+  if (a >= 1e6) return fmt(v / 1e6, 2) + "M";
+  if (a >= 1e4) return fmt(v, 0);
+  if (a >= 100) return fmt(v, 1);
+  if (a >= 1) return fmt(v, 2);
+  return fmt(v, 4);
+}
+// spec: {h, lines:[{a,col,w,dash}], band:{u,l}, candles:bool, hist:{a}, bars:{a,up}, guides:[], fixed:[lo,hi], levels:[{y,col,label}], fill0:a}
+function drawPanel(cv, spec, I, R){
+  const dpr = window.devicePixelRatio || 1, W = Math.max(280, cv.clientWidth || cv.parentNode.clientWidth || 600), H = spec.h;
+  cv.style.height = H + "px";
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)){ cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d"); if (!g) return; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const L = 58, Rr = 8, Tp = 8, B = spec.noX ? 6 : 20, pw = W - L - Rr, ph = H - Tp - B;
+  const slots = R.e - R.s + 1, bwid = pw / slots, last = Math.min(R.e, I.N - 1);
+  cv._geo = {L, bwid, s: R.s, pw};
+  const X = i => L + (i - R.s + 0.5) * bwid;
+  let lo = Infinity, hi = -Infinity;
+  const take = a => { for (let i = R.s; i <= last; i++) if (nn(a[i])){ lo = Math.min(lo, a[i]); hi = Math.max(hi, a[i]); } };
+  if (spec.fixed){ [lo, hi] = spec.fixed; }
+  else {
+    (spec.lines || []).forEach(x => take(x.a));
+    if (spec.band){ take(spec.band.u); take(spec.band.l); }
+    if (spec.candles){ take(I.h); take(I.l); }
+    if (spec.hist) { take(spec.hist.a); lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+    if (spec.bars) { take(spec.bars.a); lo = 0; }
+    if (spec.fill0) { take(spec.fill0); }
+    (spec.levels || []).forEach(x => { if (nn(x.y)){ lo = Math.min(lo, x.y); hi = Math.max(hi, x.y); } });
+    if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi === lo){ hi += 1; lo -= 1; }
+    const pad = (hi - lo) * 0.06; hi += pad; if (!spec.bars) lo -= pad;
+  }
+  const Y = v => Tp + (hi - v) / (hi - lo) * ph;
+  // grid and y labels
+  g.font = "11px ui-monospace,Menlo,Consolas,monospace"; g.textBaseline = "middle"; g.lineWidth = 1;
+  const ticks = spec.guides || [lo + (hi - lo) * 0.2, (lo + hi) / 2, lo + (hi - lo) * 0.8];
+  ticks.forEach(v => { const y = Math.round(Y(v)) + 0.5; g.strokeStyle = COL.grid; g.beginPath(); g.moveTo(L, y); g.lineTo(W - Rr, y); g.stroke();
+    g.fillStyle = COL.mut; g.textAlign = "right"; g.fillText(niceNum(v), L - 6, y); });
+  // x labels
+  if (!spec.noX){
+    g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillStyle = COL.mut;
+    const k = Math.max(1, Math.round(slots / Math.max(2, Math.floor(pw / 120))));
+    for (let i = R.s + Math.floor(k / 2); i <= last; i += k){ const x = X(i); if (x < L + 30 || x > W - 30) continue; g.fillText(tWhen(I.t[i], I.tf), x, H - 5); }
+  }
+  g.save(); g.beginPath(); g.rect(L, Tp, pw, ph); g.clip();
+  if (spec.band){
+    g.fillStyle = "rgba(91,143,176,.13)"; g.beginPath(); let st = false;
+    for (let i = R.s; i <= last; i++) if (nn(spec.band.u[i])){ const x = X(i), y = Y(spec.band.u[i]); if (!st){ g.moveTo(x, y); st = true; } else g.lineTo(x, y); }
+    for (let i = last; i >= R.s; i--) if (nn(spec.band.l[i])) g.lineTo(X(i), Y(spec.band.l[i]));
+    g.closePath(); g.fill();
+  }
+  if (spec.fill0){
+    const z = Y(0); g.strokeStyle = COL.cyan; g.fillStyle = "rgba(79,195,217,.18)"; g.lineWidth = 1.6;
+    g.beginPath(); let first = null, lx = null;
+    for (let i = R.s; i <= last; i++) if (nn(spec.fill0[i])){ const x = X(i), y = Y(spec.fill0[i]); if (first === null){ first = x; g.moveTo(x, z); } g.lineTo(x, y); lx = x; }
+    if (first !== null){ g.lineTo(lx, z); g.closePath(); g.fill(); }
+    g.beginPath(); let st = false;
+    for (let i = R.s; i <= last; i++) if (nn(spec.fill0[i])){ const x = X(i), y = Y(spec.fill0[i]); if (!st){ g.moveTo(x, y); st = true; } else g.lineTo(x, y); }
+    g.stroke();
+  }
+  if (spec.hist){
+    const z = Y(0), w = Math.max(1, bwid * 0.7);
+    for (let i = R.s; i <= last; i++){ const v = spec.hist.a[i]; if (!nn(v)) continue; g.fillStyle = v >= 0 ? "rgba(79,169,127,.8)" : "rgba(196,87,79,.8)"; const y = Y(v); g.fillRect(X(i) - w/2, Math.min(y, z), w, Math.max(1, Math.abs(z - y))); }
+  }
+  if (spec.bars){
+    const w = Math.max(1, bwid * 0.7);
+    for (let i = R.s; i <= last; i++){ const v = spec.bars.a[i]; if (!nn(v)) continue; g.fillStyle = I.c[i] >= I.o[i] ? "rgba(79,169,127,.6)" : "rgba(196,87,79,.6)"; const y = Y(v); g.fillRect(X(i) - w/2, y, w, Y(0) - y); }
+  }
+  if (spec.candles){
+    const w = Math.max(1, bwid * 0.65);
+    if (slots <= 220) for (let i = R.s; i <= last; i++){
+      const up = I.c[i] >= I.o[i]; g.strokeStyle = g.fillStyle = up ? COL.ok : COL.stop;
+      const x = Math.round(X(i)) + 0.5; g.beginPath(); g.moveTo(x, Y(I.h[i])); g.lineTo(x, Y(I.l[i])); g.stroke();
+      const y1 = Y(Math.max(I.o[i], I.c[i])), y2 = Y(Math.min(I.o[i], I.c[i])); g.fillRect(X(i) - w/2, y1, w, Math.max(1, y2 - y1));
+    } else spec.lines = [{a: I.c, col: COL.white, w: 1.5}, ...(spec.lines || [])];
+  }
+  (spec.lines || []).forEach(ln => {
+    g.strokeStyle = ln.col; g.lineWidth = ln.w || 1.3; g.setLineDash(ln.dash || []);
+    if (ln.segCol){ // per-point colour (Supertrend)
+      for (let i = Math.max(R.s + 1, 1); i <= last; i++){ if (!nn(ln.a[i]) || !nn(ln.a[i-1]) || ln.segCol(i) !== ln.segCol(i-1)) continue;
+        g.strokeStyle = ln.segCol(i); g.beginPath(); g.moveTo(X(i-1), Y(ln.a[i-1])); g.lineTo(X(i), Y(ln.a[i])); g.stroke(); }
+    } else {
+      g.beginPath(); let st = false;
+      for (let i = R.s; i <= last; i++){ const v = ln.a[i]; if (!nn(v)){ st = false; continue; } const x = X(i), y = Y(v); if (!st){ g.moveTo(x, y); st = true; } else g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.setLineDash([]);
+  });
+  (spec.levels || []).forEach(lv => {
+    if (!nn(lv.y)) return; const y = Math.round(Y(lv.y)) + 0.5;
+    g.strokeStyle = lv.col; g.setLineDash([4, 4]); g.lineWidth = 1; g.beginPath(); g.moveTo(L, y); g.lineTo(W - Rr, y); g.stroke(); g.setLineDash([]);
+    g.fillStyle = lv.col; g.textAlign = "right"; g.textBaseline = "bottom"; g.fillText(lv.label, W - Rr - 4, y - 2);
+  });
+  if (nn(CH.hover) && CH.hover >= R.s && CH.hover <= R.e){
+    const x = Math.round(X(CH.hover)) + 0.5; g.strokeStyle = "rgba(221,233,236,.45)"; g.lineWidth = 1; g.beginPath(); g.moveTo(x, Tp); g.lineTo(x, Tp + ph); g.stroke();
+  }
+  g.restore();
+  g.strokeStyle = COL.rule; g.strokeRect(L + 0.5, Tp + 0.5, pw - 1, ph - 1);
+}
+function norm01(a, R, N){
+  let lo = Infinity, hi = -Infinity; const last = Math.min(R.e, N - 1);
+  for (let i = R.s; i <= last; i++) if (nn(a[i])){ lo = Math.min(lo, a[i]); hi = Math.max(hi, a[i]); }
+  return a.map(v => nn(v) && hi > lo ? (v - lo) / (hi - lo) * 100 : nn(v) ? 50 : null);
+}
+function ovSeries(I){
+  return [["Close", I.c, COL.white], ["Bollinger up", I.bu, COL.blue], ["Bollinger mid", I.mid, "#7E9DB8"], ["Bollinger low", I.bl, COL.blue],
+    ["Supertrend", I.st, COL.cyan], ["EMA 20", I.e20, "#C9B26B"], ["EMA 50", I.e50, "#B08A5B"], ["EMA 200", I.e200, "#8C6B4A"],
+    ["RSI", I.rsi, COL.amber], ["MACD", I.macd, "#6CC0E5"], ["MACD signal", I.msig, "#E59A3C"], ["MACD hist", I.mhist, COL.lime],
+    ["ADX", I.adx, "#C9D6DA"], ["+DI", I.pdi, COL.ok], ["−DI", I.mdi, COL.stop], ["ATR", I.atr, COL.violet], ["Stoch %K", I.sk, "#7FD1B9"],
+    ...(I.hasVol ? [["Volume", I.v, "#6F8C96"], ["OBV", I.obv, "#B5C96A"]] : []), ["Direction", I.dir, COL.pink]];
+}
+function chPanels(I){
+  const P = [
+    {id: "price", h: 320, title: "PRICE · BOLLINGER · SUPERTREND", candles: true, band: {u: I.bu, l: I.bl},
+      lines: [{a: I.mid, col: "rgba(126,157,184,.7)", w: 1}, {a: I.st, col: COL.cyan, w: 1.4, dash: [5, 4], segCol: i => I.stDir[i] === 1 ? COL.cyan : COL.pink}],
+      head: i => `close ${anPx(I.c[i])} · ATR ${anPx(I.atr[i])} · BB ${anPx(I.bl[i])} – ${anPx(I.bu[i])}`},
+  ];
+  if (I.hasVol) P.push({id: "vol", h: 110, title: "VOLUME", bars: {a: I.v}, lines: [{a: I.vavg, col: COL.amber, w: 1}], head: i => `${fmt(I.v[i], 0)} · 20-bar avg ${fmt(I.vavg[i], 0)}`});
+  P.push(
+    {id: "rsi", h: 140, title: "RSI 14", lines: [{a: I.rsi, col: "#6CA8E5", w: 1.5}], fixed: [0, 100], guides: [30, 50, 70], head: i => fmt(I.rsi[i], 1)},
+    {id: "macd", h: 160, title: "MACD 12/26/9", hist: {a: I.mhist}, lines: [{a: I.macd, col: "#4FC3D9", w: 1.4}, {a: I.msig, col: COL.amber, w: 1.2}], head: i => `hist ${fmt(I.mhist[i], decs(sel))} · line ${fmt(I.macd[i], decs(sel))}`},
+    {id: "adx", h: 150, title: "ADX 14 · DMI", lines: [{a: I.adx, col: "#D5E0E3", w: 1.6}, {a: I.pdi, col: COL.ok, w: 1.2}, {a: I.mdi, col: "#E07E78", w: 1.2}], guides: [20, 25, 40], head: i => `ADX ${fmt(I.adx[i], 0)} · +DI ${fmt(I.pdi[i], 0)} · −DI ${fmt(I.mdi[i], 0)}`},
+    {id: "dir", h: 150, title: "DIRECTION", fill0: I.dir, fixed: [-100, 100], guides: [-50, 0, 50], head: i => nn(I.dir[i]) ? (I.dir[i] > 0 ? "+" : "") + I.dir[i] : "—"},
+    {id: "ovl", h: 270, title: "OVERLAY · each series scaled to its own range, shapes compare, levels do not", overlay: true, fixed: [0, 100], guides: [0, 50, 100], head: () => ""}
+  );
+  return P;
+}
+function rCharts(force){
+  needBars(sel, anTf);
+  const r = barRec(sel, anTf), I = series(sel, anTf), body = $("anb-charts");
+  const key = sel + "|" + anTf + "|" + (I ? "y" : "n") + "|" + (I && I.hasVol);
+  if (force || CH.key !== key || !body.querySelector("#ch-wrap") && I){
+    CH.key = key;
+    if (!I){ body.innerHTML = tfRow(anTf) + waitMsg(r); return; }
+    const P = chPanels(I);
+    body.innerHTML = tfRow(anTf) + `
+      <div class="legend"><span><i style="background:${COL.white}"></i>Close / candles</span><span><i style="background:${COL.blue}"></i>Bollinger 20,2</span>
+        <span><i style="background:${COL.cyan}"></i>Supertrend up</span><span><i style="background:${COL.pink}"></i>Supertrend down</span>
+        <span><i style="background:${COL.ok}"></i>+DI</span><span><i style="background:#E07E78"></i>−DI</span><span><i style="background:${COL.amber}"></i>MACD signal</span></div>
+      <div class="chtools"><button type="button" data-ch="left">‹‹</button><button type="button" data-ch="out">−</button><button type="button" data-ch="in">+</button>
+        <button type="button" data-ch="right">››</button><button type="button" data-ch="latest">Latest</button><button type="button" data-ch="all">All</button>
+        <span class="rng" id="ch-rng"></span><span class="rt" id="ch-cnt"></span></div>
+      <div class="chhelp">Drag to pan · Ctrl or Shift + wheel to zoom · double-click (or All) for every bar · drag left past the last bar for space ahead of price · tap a chart to read values.</div>
+      <div id="ch-wrap">${P.map(p => `<div class="cpanel"><div class="ch">${p.title}<b id="chh-${p.id}"></b></div>${p.overlay ? `<div class="ovt" id="ovt"></div>` : ""}<canvas id="cv-${p.id}" data-cv="${p.id}"></canvas></div>`).join("")}</div>`;
+    chBind();
+  }
+  drawCharts();
+}
+let chRaf = 0;
+function drawCharts(){ if (!chRaf) chRaf = requestAnimationFrame(() => { chRaf = 0; drawChartsNow(); }); }
+function drawChartsNow(){
+  if (tab !== "charts") return;
+  const I = series(sel, anTf); if (!I || !$("ch-wrap")) return;
+  const R = chRange(I.N), hi = nn(CH.hover) && CH.hover < I.N ? CH.hover : I.N - 1;
+  chPanels(I).forEach(p => {
+    const cv = $("cv-" + p.id); if (!cv) return;
+    if (p.overlay){
+      const S = ovSeries(I);
+      $("ovt").innerHTML = S.map(([n, , col]) => `<button type="button" data-ov="${esc(n)}" class="${chShow[n] ? "on" : ""}"><i style="${chShow[n] ? "background:" + col + ";border-color:" + col : ""}"></i>${esc(n)}</button>`).join("");
+      p.lines = S.filter(([n]) => chShow[n]).map(([n, a, col]) => ({a: norm01(a, R, I.N), col, w: n === "Close" ? 1.8 : 1.4}));
+    }
+    drawPanel(cv, p, I, R);
+    const hh = $("chh-" + p.id); if (hh) hh.textContent = p.head(hi) + (nn(CH.hover) && CH.hover < I.N ? `  · ${tWhen(I.t[hi], I.tf)}` : "");
+  });
+  $("ch-rng").textContent = `${tWhen(I.t[R.s], I.tf)} → ${tWhen(I.t[Math.min(R.e, I.N - 1)], I.tf)}`;
+  $("ch-cnt").textContent = `${Math.min(R.e, I.N - 1) - R.s + 1} of ${I.N} ${anTf} bars`;
+}
+function chIdx(cv, clientX){
+  const g = cv._geo; if (!g) return null;
+  const x = clientX - cv.getBoundingClientRect().left - g.L;
+  if (x < 0 || x > g.pw) return null;
+  return g.s + Math.floor(x / g.bwid);
+}
+function chBind(){
+  const w = $("ch-wrap"); if (!w) return;
+  w.addEventListener("pointerdown", e => {
+    const cv = e.target.closest("canvas"); if (!cv || !cv._geo) return;
+    const I = series(sel, anTf); if (!I) return;
+    CH.drag = {x: e.clientX, end: chRange(I.N).e, bw: cv._geo.bwid, moved: false};
+    try { cv.setPointerCapture(e.pointerId); } catch(x){}
+    CH.hover = chIdx(cv, e.clientX); drawCharts();
+  });
+  w.addEventListener("pointermove", e => {
+    const cv = e.target.closest("canvas"); if (!cv) return;
+    const I = series(sel, anTf); if (!I) return;
+    if (CH.drag){
+      const dx = e.clientX - CH.drag.x;
+      if (Math.abs(dx) > 4) CH.drag.moved = true;
+      if (CH.drag.moved){ const ne = CH.drag.end - Math.round(dx / CH.drag.bw); CH.end = ne >= I.N - 1 && ne <= I.N - 1 ? null : ne; }
+    }
+    CH.hover = chIdx(cv, e.clientX); drawCharts();
+  });
+  const end = () => { CH.drag = null; };
+  w.addEventListener("pointerup", end); w.addEventListener("pointercancel", end);
+  w.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && !CH.drag){ CH.hover = null; drawCharts(); } });
+  w.addEventListener("wheel", e => { if (!(e.ctrlKey || e.shiftKey)) return; e.preventDefault(); chZoom(e.deltaY > 0 ? 1.25 : 0.8); }, {passive: false});
+  w.addEventListener("dblclick", () => chAct("all"));
+}
+function chZoom(f){ const I = series(sel, anTf); if (!I) return; CH.n = clamp(Math.round(CH.n * f), 20, I.N); drawCharts(); }
+function chAct(a){
+  const I = series(sel, anTf); if (!I) return;
+  const R = chRange(I.N), step = Math.max(1, Math.round(R.n / 2));
+  if (a === "left") CH.end = Math.max(R.n - 1, R.e - step);
+  else if (a === "right"){ const ne = R.e + step; CH.end = ne >= I.N - 1 ? null : ne; }
+  else if (a === "in") chZoom(1 / 1.5);
+  else if (a === "out") chZoom(1.5);
+  else if (a === "latest"){ CH.end = null; CH.n = Math.min(200, I.N); }
+  else if (a === "all"){ CH.end = null; CH.n = I.N; }
+  drawCharts();
+}
+window.addEventListener("resize", () => { if (tab === "charts") drawCharts(); else if (tab === "fib") drawFib(); });
+
+
+// ---------- Fibonacci ----------
+const FIB_R = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1], FIB_X = [1.272, 1.618, 2.0];
+function fibOf(I, lb){
+  const N = I.N, s = Math.max(0, N - lb);
+  let hi = -Infinity, lo = Infinity, hiI = s, loI = s;
+  for (let i = s; i < N; i++){ if (I.h[i] > hi){ hi = I.h[i]; hiI = i; } if (I.l[i] < lo){ lo = I.l[i]; loI = i; } }
+  const up = hiI >= loI, rg = hi - lo, c = I.c[N - 1];
+  // up swing: low then high, retracements measured down from the high; down swing the other way
+  const lv = FIB_R.map(r => ({r, y: up ? hi - rg * r : lo + rg * r, ext: false}));
+  FIB_X.forEach(r => lv.push({r, y: up ? lo + rg * r : hi - rg * r, ext: true}));
+  const depth = rg > 0 ? (up ? (hi - c) / rg : (c - lo) / rg) * 100 : null;
+  return {up, hi, lo, hiI, loI, rg, c, lv, depth, s};
+}
+function fibName(r){ return (r * 100).toFixed(r * 100 % 1 ? 1 : 0) + "%"; }
+function rFib(){
+  needBars(sel, anTf); TFKEYS.forEach(k => needBars(sel, k));
+  const r = barRec(sel, anTf), I = series(sel, anTf), body = $("anb-fib");
+  let h = tfRow(anTf) + `<div class="tfrow">${[50, 100, 200, 500].map(n => `<button type="button" data-fib-lb="${n}" class="${n === fibLb ? "on" : ""}">last ${n} bars</button>`).join("")}</div>`;
+  if (!I){ body.innerHTML = h + waitMsg(r); return; }
+  const F = fibOf(I, fibLb), lb = Math.min(fibLb, I.N);
+  const rows = F.lv.slice().sort((a, b) => b.y - a.y);
+  let hereIdx = -1; for (let i = 0; i < rows.length - 1; i++) if (F.c <= rows[i].y && F.c >= rows[i+1].y) hereIdx = i;
+  const near = F.lv.reduce((a, x) => Math.abs(x.y - F.c) < Math.abs(a.y - F.c) ? x : a);
+  h += `<div class="sumbox"><div class="a">${F.up ? "Up swing" : "Down swing"} over the last ${lb} ${tfLabel(anTf)} bars: ${anPx(F.up ? F.lo : F.hi)} → ${anPx(F.up ? F.hi : F.lo)}</div>
+    <div class="b">Price ${anPx(F.c)} has given back <b>${fmt(F.depth, 1)}%</b> of that move. Nearest level: ${near.ext ? "extension" : "retracement"} ${fibName(near.r)} at ${anPx(near.y)} (${pct((F.c / near.y - 1) * 100, 2)} away).
+    Swing ${F.up ? "low" : "high"} ${tWhen(I.t[F.up ? F.loI : F.hiI], anTf)}, swing ${F.up ? "high" : "low"} ${tWhen(I.t[F.up ? F.hiI : F.loI], anTf)}.</div></div>
+    <div class="tw"><table class="ov fib"><thead><tr><th>LEVEL</th><th>PRICE</th><th>FROM PRICE</th><th></th></tr></thead><tbody>${rows.map((x, i) => `
+      <tr class="${i === hereIdx || i === hereIdx + 1 ? "here" : ""}"><td class="m">${x.ext ? "ext " : ""}${fibName(x.r)}${x.r === 0 ? (F.up ? " (high)" : " (low)") : x.r === 1 ? (F.up ? " (low)" : " (high)") : ""}</td>
+      <td class="n">${anPx(x.y)}</td><td class="n ${cls(x.y - F.c)}">${pct((x.y / F.c - 1) * 100, 2)}</td><td class="s-mu">${i === hereIdx ? "price is between this level and the next" : ""}</td></tr>`).join("")}</tbody></table></div>
+    <div class="cpanel"><div class="ch">PRICE WITH FIBONACCI LEVELS · last ${lb} bars</div><canvas id="cv-fib"></canvas></div>`;
+  const mt = TFKEYS.map(k => {
+    const J = series(sel, k); if (!J) return `<tr><td class="m">${k}</td><td colspan="4" class="s-mu">${barRec(sel, k).err ? "couldn't load" : "loading…"}</td></tr>`;
+    const G = fibOf(J, fibLb), nz = G.lv.reduce((a, x) => Math.abs(x.y - G.c) < Math.abs(a.y - G.c) ? x : a);
+    return `<tr class="${k === anTf ? "sel" : ""}"><td class="m">${k}</td><td class="${G.up ? "s-up" : "s-dn"}">${G.up ? "UP" : "DOWN"}</td>
+      <td class="n">${pxS(G.lo)} – ${pxS(G.hi)}</td><td class="n">${fmt(G.depth, 1)}%</td><td>${nz.ext ? "ext " : ""}${fibName(nz.r)} at ${pxS(nz.y)}</td></tr>`;
+  }).join("");
+  h += `<h3 class="sub">Every timeframe, same lookback (${fibLb} bars)</h3>
+    <div class="tw"><table class="ov"><thead><tr><th>TF</th><th>SWING</th><th>RANGE</th><th>GIVEN BACK</th><th>NEAREST LEVEL</th></tr></thead><tbody>${mt}</tbody></table></div>
+    <div class="prose sm"><p>The swing is simply the highest high and lowest low in the lookback; whichever came last sets the direction. Levels 0–100% are retracements of that swing, and 127.2/161.8/200% are extensions beyond its end. They are reference prices people watch, not predictions.</p></div>`;
+  body.innerHTML = h;
+  drawFib();
+}
+const pxS = v => anPx(v);
+function drawFib(){
+  const cv = $("cv-fib"), I = series(sel, anTf); if (!cv || !I) return;
+  const F = fibOf(I, fibLb), R = {s: F.s, e: I.N - 1, n: I.N - F.s};
+  const cols = {0: COL.white, 0.236: COL.violet, 0.382: COL.cyan, 0.5: COL.amber, 0.618: COL.ok, 0.786: COL.pink, 1: COL.white};
+  drawPanel(cv, {h: 300, candles: true, levels: F.lv.filter(x => !x.ext || Math.abs(x.y - F.c) < F.rg * 0.8).map(x => ({y: x.y, col: cols[x.r] || COL.mut, label: (x.ext ? "ext " : "") + fibName(x.r)}))}, I, R);
+}
+
+// ---------- History ----------
+function closedBars(I){ return I.N - 1; } // the last bar is still forming
+function rHistory(){
+  TFKEYS.forEach(k => needBars(sel, k));
+  const r = barRec(sel, anTf), I = series(sel, anTf), body = $("anb-history");
+  const cov = TFKEYS.map(k => { const q = barRec(sel, k), b = q.bars;
+    return `<tr class="${k === anTf ? "sel" : ""}"><td class="m"><button type="button" class="lnk" data-an-tf="${k}">${k}</button></td><td class="n">${b.length || "—"}</td>
+      <td>${b.length ? tWhen(b[0].t, k) : "—"}</td><td>${b.length ? tWhen(b[b.length - 1].t, k) : "—"}</td><td class="s-mu">${b.length ? srcText(q) : q.err ? "couldn't load" : "loading…"}</td></tr>`; }).join("");
+  let h = `<div class="tw"><table class="ov"><thead><tr><th>TF</th><th>BARS</th><th>FROM</th><th>TO</th><th>SOURCE</th></tr></thead><tbody>${cov}</tbody></table></div>` + tfRow(anTf);
+  if (!I){ body.innerHTML = h + waitMsg(r); return; }
+  const n = closedBars(I), c = I.c.slice(0, n), lr = [];
+  for (let i = 1; i < n; i++) lr.push(Math.log(c[i] / c[i-1]));
+  const mean = lr.reduce((a, x) => a + x, 0) / lr.length, sd = Math.sqrt(lr.reduce((a, x) => a + (x - mean) ** 2, 0) / Math.max(1, lr.length - 1));
+  const perYr = 365 * 86400 / TFSEC[anTf], vol = sd * Math.sqrt(perYr) * 100;
+  let peak = -Infinity, mdd = 0, ddAt = 0; for (let i = 0; i < n; i++){ peak = Math.max(peak, c[i]); const d = c[i] / peak - 1; if (d < mdd){ mdd = d; ddAt = i; } }
+  const rng = []; for (let i = 0; i < n; i++) rng.push((I.h[i] - I.l[i]) / I.c[i] * 100);
+  const upPct = I.c.slice(0, n).filter((x, i) => x > I.o[i]).length / n * 100;
+  let best = 1, worst = 1; for (let i = 2; i < n; i++){ const ch = c[i] / c[i-1]; if (ch > c[best] / c[best-1]) best = i; if (ch < c[worst] / c[worst-1]) worst = i; }
+  const last = I.c[I.N - 1];
+  const rets = [1, 5, 20, 50, 100, 250, 500].filter(k => k < I.N).map(k => `<div><small>${k} bar${k > 1 ? "s" : ""}</small><b class="${cls(last / I.c[I.N - 1 - k] - 1)}">${pct((last / I.c[I.N - 1 - k] - 1) * 100, 2)}</b></div>`).join("");
+  h += `<div class="tcards">
+    ${card("REALISED VOL", pct(vol, 1, false), "", "", `annualised from ${lr.length} closed ${tfLabel(anTf)} bars (trades 24/7)`)}
+    ${card("MAX DRAWDOWN", pct(mdd * 100, 1), "", "s-dn", `close to close, low on ${tWhen(I.t[ddAt], anTf)}`)}
+    ${card("AVERAGE RANGE", pct(rng.reduce((a, x) => a + x, 0) / n, 2, false), "", "", "high to low, as a share of the close")}
+    ${card("UP BARS", pct(upPct, 0, false), "", "", "share of bars that closed above their open")}
+    ${card("BEST BAR", pct((c[best] / c[best - 1] - 1) * 100, 2), "", "s-up", tWhen(I.t[best], anTf))}
+    ${card("WORST BAR", pct((c[worst] / c[worst - 1] - 1) * 100, 2), "", "s-dn", tWhen(I.t[worst], anTf))}
+  </div>
+  <div class="pivots"><div class="k">CHANGE TO NOW OVER THE LAST…</div><div class="pv">${rets}</div></div>
+  <div class="chtools"><button type="button" data-an="csv">Download ${tfLabel(anTf)} CSV</button><span class="rt">${I.N} bars · ${tWhen(I.t[0], anTf)} → ${tWhen(I.t[I.N - 1], anTf)}</span></div>`;
+  const show = histAll ? I.N : Math.min(50, I.N), tr = [];
+  for (let i = I.N - 1; i >= I.N - show; i--){
+    const ch = i ? (I.c[i] / I.c[i-1] - 1) * 100 : null;
+    tr.push(`<tr><td>${tWhen(I.t[i], anTf)}${i === I.N - 1 ? " <span class='s-mu'>forming</span>" : ""}</td><td class="n">${anPx(I.o[i])}</td><td class="n">${anPx(I.h[i])}</td><td class="n">${anPx(I.l[i])}</td><td class="n">${anPx(I.c[i])}</td>
+      <td class="n ${cls(ch)}">${pct(ch, 2)}</td>${I.hasVol ? `<td class="n">${fmt(I.v[i], 0)}</td>` : ""}<td class="n ${cls(I.dir[i])}">${nn(I.dir[i]) ? (I.dir[i] > 0 ? "+" : "") + I.dir[i] : "—"}</td></tr>`);
+  }
+  h += `<div class="tw"><table class="ov"><thead><tr><th>TIME (IST)</th><th>OPEN</th><th>HIGH</th><th>LOW</th><th>CLOSE</th><th>CHANGE</th>${I.hasVol ? "<th>VOLUME</th>" : ""}<th>DIRECTION</th></tr></thead><tbody>${tr.join("")}</tbody></table></div>
+    ${I.N > 50 ? `<div class="chtools"><button type="button" data-an="histall">${histAll ? "Show latest 50" : `Show all ${I.N}`}</button></div>` : ""}`;
+  body.innerHTML = h;
+}
+function downloadCsv(){
+  const I = series(sel, anTf); if (!I) return;
+  const rows = [["time_utc", "time_unix", "open", "high", "low", "close", "volume", "direction"].join(",")];
+  for (let i = 0; i < I.N; i++) rows.push([new Date(I.t[i] * 1000).toISOString(), I.t[i], I.o[i], I.h[i], I.l[i], I.c[i], I.v[i], I.dir[i] ?? ""].join(","));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([rows.join("\n")], {type: "text/csv"}));
+  a.download = `${sel}_${anTf}_delta.csv`; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+// ---------- Signal test ----------
+const SIGS = [
+  ["dir_up", "Direction crosses above +50", 1, (I, i) => I.dir[i] >= 50 && I.dir[i-1] < 50],
+  ["dir_dn", "Direction crosses below −50", -1, (I, i) => I.dir[i] <= -50 && I.dir[i-1] > -50],
+  ["st_up", "Supertrend flips up", 1, (I, i) => I.stDir[i] === 1 && I.stDir[i-1] === -1],
+  ["st_dn", "Supertrend flips down", -1, (I, i) => I.stDir[i] === -1 && I.stDir[i-1] === 1],
+  ["macd_up", "MACD crosses above signal", 1, (I, i) => I.mhist[i] > 0 && I.mhist[i-1] <= 0],
+  ["macd_dn", "MACD crosses below signal", -1, (I, i) => I.mhist[i] < 0 && I.mhist[i-1] >= 0],
+  ["ema_up", "EMA 20 crosses above EMA 50", 1, (I, i) => I.e20[i] > I.e50[i] && I.e20[i-1] <= I.e50[i-1]],
+  ["ema_dn", "EMA 20 crosses below EMA 50", -1, (I, i) => I.e20[i] < I.e50[i] && I.e20[i-1] >= I.e50[i-1]],
+  ["rsi_up", "RSI back above 30", 1, (I, i) => I.rsi[i] > 30 && I.rsi[i-1] <= 30],
+  ["rsi_dn", "RSI back below 70", -1, (I, i) => I.rsi[i] < 70 && I.rsi[i-1] >= 70],
+  ["bb_up", "Close breaks above upper Bollinger", 1, (I, i) => I.c[i] > I.bu[i] && I.c[i-1] <= I.bu[i-1]],
+  ["bb_dn", "Close breaks below lower Bollinger", -1, (I, i) => I.c[i] < I.bl[i] && I.c[i-1] >= I.bl[i-1]],
+  ["dc_up", "New 20-bar high close", 1, (I, i) => nn(I.dHiP[i]) && I.c[i] > I.dHiP[i]],
+  ["dc_dn", "New 20-bar low close", -1, (I, i) => nn(I.dLoP[i]) && I.c[i] < I.dLoP[i]],
+  ["sq_up", "Squeeze releases, price up", 1, (I, i) => !I.sq[i] && I.sq[i-1] && I.c[i] > I.e20[i]],
+  ["sq_dn", "Squeeze releases, price down", -1, (I, i) => !I.sq[i] && I.sq[i-1] && I.c[i] < I.e20[i]],
+];
+const HORIZ = [1, 3, 5, 10, 20];
+function stats(a){
+  const n = a.length; if (!n) return {n: 0};
+  const m = a.reduce((s, x) => s + x, 0) / n, s = n > 1 ? Math.sqrt(a.reduce((q, x) => q + (x - m) ** 2, 0) / (n - 1)) : 0;
+  const so = a.slice().sort((x, y) => x - y), med = n % 2 ? so[(n - 1) / 2] : (so[n/2 - 1] + so[n/2]) / 2;
+  return {n, m, s, med, hit: a.filter(x => x > 0).length / n * 100};
+}
+function sigTest(I, h){
+  const last = I.N - 1 - h; // only events whose h-bar outcome is already closed
+  const fwd = i => (I.c[i + h] / I.c[i] - 1) * 100;
+  const base = []; for (let i = 1; i < last; i++) base.push(fwd(i));
+  const B = stats(base);
+  return SIGS.map(([id, name, side, test]) => {
+    const ev = [], all = [];
+    for (let i = 1; i < I.N - 1; i++){ let on = false; try { on = !!test(I, i); } catch(e){} if (!on) continue; all.push(i); if (i < last) ev.push(fwd(i) * side); }
+    const S = stats(ev), bs = B.m * side;
+    const t = S.n > 1 && S.s > 0 ? (S.m - bs) / (S.s / Math.sqrt(S.n)) : null;
+    return {id, name, side, S, bs, t, all, bhit: side > 0 ? B.hit : 100 - B.hit};
+  });
+}
+function rSignal(){
+  needBars(sel, anTf);
+  const r = barRec(sel, anTf), I = series(sel, anTf), body = $("anb-signal"), h0 = sigCfg.h;
+  let h = tfRow(anTf) + `<div class="tfrow">${HORIZ.map(k => `<button type="button" data-sig-h="${k}" class="${k === h0 ? "on" : ""}">${k} bar${k > 1 ? "s" : ""} ahead</button>`).join("")}</div>`;
+  if (!I){ body.innerHTML = h + waitMsg(r); return; }
+  if (I.N < h0 + 40){ body.innerHTML = h + `<div class="empty">Too few bars for a ${h0}-bar test.</div>`; return; }
+  const RS = sigTest(I, h0);
+  h += `<div class="sumbox"><div class="a">What happened ${h0} ${tfLabel(anTf)} bar${h0 > 1 ? "s" : ""} after each signal, over the last ${I.N} bars of ${esc(sel)}</div>
+    <div class="b">Returns are signed so that a positive number means the move went the signal's way (for "down" signals, a fall counts as positive). Baseline is the same measure over every bar.</div></div>
+    <div class="tw"><table class="ov"><thead><tr><th>SIGNAL</th><th>N</th><th>AVG</th><th>MEDIAN</th><th>WENT ITS WAY</th><th>BASELINE</th><th>T</th></tr></thead><tbody>${RS.map(x => {
+      const f = x.S.n >= 10 && nn(x.t) && Math.abs(x.t) >= 2;
+      return `<tr class="${x.id === sigCfg.sig ? "sel" : ""}"><td><button type="button" class="lnk" data-sig="${x.id}">${esc(x.name)}</button></td><td class="n">${x.S.n}</td>
+        <td class="n ${cls(x.S.m)}">${x.S.n ? pct(x.S.m, 2) : "—"}</td><td class="n ${cls(x.S.med)}">${x.S.n ? pct(x.S.med, 2) : "—"}</td>
+        <td class="n">${x.S.n ? pct(x.S.hit, 0, false) : "—"}</td><td class="n s-mu">${pct(x.bs, 2)} · ${pct(x.bhit, 0, false)}</td>
+        <td class="n ${f ? "flag" : ""}">${nn(x.t) ? fmt(x.t, 1) : "—"}${f ? " ●" : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+  // calibration of the direction score
+  const bk2 = [[-101, -50, "−100 to −50"], [-50, -20, "−50 to −20"], [-20, 20, "−20 to +20"], [20, 50, "+20 to +50"], [50, 101, "+50 to +100"]];
+  const cal = bk2.map(([a, b, lab]) => { const v = []; for (let i = 1; i < I.N - 1 - h0; i++) if (nn(I.dir[i]) && I.dir[i] >= a && I.dir[i] < b) v.push((I.c[i + h0] / I.c[i] - 1) * 100); return [lab, stats(v)]; });
+  h += `<h3 class="sub">Is the direction score calibrated?</h3>
+    <div class="tw"><table class="ov"><thead><tr><th>DIRECTION AT THE BAR</th><th>BARS</th><th>AVG MOVE ${h0} AHEAD</th><th>CLOSED HIGHER</th></tr></thead><tbody>${cal.map(([lab, S]) => `
+      <tr><td>${lab}</td><td class="n">${S.n}</td><td class="n ${cls(S.m)}">${S.n ? pct(S.m, 2) : "—"}</td><td class="n">${S.n ? pct(S.hit, 0, false) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
+  const cur = RS.find(x => x.id === sigCfg.sig) || RS[0];
+  const evs = cur.all.slice(-12).reverse();
+  h += `<h3 class="sub">Last times: ${esc(cur.name)}</h3>
+    ${evs.length ? `<div class="tw"><table class="ov"><thead><tr><th>BAR (IST)</th><th>CLOSE</th>${HORIZ.map(k => `<th>${k} AHEAD</th>`).join("")}</tr></thead><tbody>${evs.map(i => `
+      <tr><td>${tWhen(I.t[i], anTf)}</td><td class="n">${anPx(I.c[i])}</td>${HORIZ.map(k => { if (i + k > I.N - 2) return `<td class="s-mu">open</td>`; const v = (I.c[i + k] / I.c[i] - 1) * 100 * cur.side; return `<td class="n ${cls(v)}">${pct(v, 2)}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>` : `<div class="empty">This signal hasn't fired in the loaded history.</div>`}
+    <div class="prose sm"><p><span class="flag">●</span> marks a result with at least 10 cases and |t| ≥ 2. With 16 signals tested at once, one or two will clear that bar by luck alone, and outcomes that overlap in time are not independent, so treat a flag as worth a closer look, not as proof. Only bars whose outcome has fully closed are counted; nothing here includes fees or funding.</p></div>`;
+  body.innerHTML = h;
+}
+
+// ---------- Ask (rule-based, no AI) ----------
+const ASK_CHIPS = ["What's the trend on every timeframe?", "Where are support and resistance?", "Is it overbought?", "How volatile is it?", "Which signals have worked on 1h?", "Is there a squeeze?"];
+function askParse(q){
+  const s = q.toLowerCase();
+  let sym = sel;
+  if (/\bbtc|bitcoin/.test(s)) sym = "BTCUSD"; else if (/paxg|pax gold/.test(s)) sym = "PAXGUSD"; else if (/xaut|tether/.test(s)) sym = "XAUTUSD"; else if (/silver|xag/.test(s)) sym = "SILVERUSD";
+  else if (/\bgold\b/.test(s)) sym = sel === "XAUTUSD" ? "XAUTUSD" : "PAXGUSD";
+  let tf = null; const tm = s.match(/\b(1m|3m|5m|15m|30m|1h|2h|4h|6h|1d|1w)\b/);
+  if (tm) tf = tm[1];
+  else if (/(\d+)\s*(min|minute)/.test(s)){ const k = s.match(/(\d+)\s*(min|minute)/)[1] + "m"; if (TFSEC[k]) tf = k; }
+  else if (/(\d+)\s*(hour|hr)/.test(s)){ const k = s.match(/(\d+)\s*(hour|hr)/)[1] + "h"; if (TFSEC[k]) tf = k; }
+  else if (/\bhour|hourly/.test(s)) tf = "1h"; else if (/daily|\bday\b|today/.test(s)) tf = "1d"; else if (/week/.test(s)) tf = "1w";
+  let intent = "summary";
+  if (/should i|buy|sell|long|short|enter|exit/.test(s)) intent = "advice";
+  else if (/every|all time|each time|timeframes/.test(s) && /trend|direction|lean/.test(s)) intent = "alltf";
+  else if (/support|resist|level|pivot|fib/.test(s)) intent = "levels";
+  else if (/overbought|oversold|rsi|stoch/.test(s)) intent = "osc";
+  else if (/volatil|atr|range|risk|stop/.test(s)) intent = "vol";
+  else if (/signal|worked|backtest|test/.test(s)) intent = "signals";
+  else if (/squeeze|breakout|bollinger|keltner/.test(s)) intent = "squeeze";
+  else if (/trend|direction|bull|bear|up|down|momentum|macd|adx/.test(s)) intent = "trend";
+  return {sym, tf: tf || anTf, intent, allTf: intent === "alltf"};
+}
+function askAnswer(p){
+  const P = s => px(p.sym, s);
+  if (p.allTf){
+    const out = []; let wait = false;
+    TFKEYS.forEach(k => { needBars(p.sym, k); const I = series(p.sym, k); if (!I){ wait = true; return; } const R = readAt(I); out.push(`<li><b>${k}</b>: ${esc(R.reading)} (${R.dir > 0 ? "+" : ""}${R.dir}), ${esc(R.regime.toLowerCase())}</li>`); });
+    if (!out.length && TFKEYS.every(k => barRec(p.sym, k).err && !barRec(p.sym, k).bars.length)) return `<p>I couldn't load ${esc(p.sym)} candles just now.</p>`;
+    if (wait && out.length < 6) return null;
+    return `<p>${esc(p.sym)} across timeframes:</p><ul>${out.join("")}</ul>`;
+  }
+  needBars(p.sym, p.tf); if (p.intent === "levels") needBars(p.sym, "1d");
+  const I = series(p.sym, p.tf); if (!I) return barRec(p.sym, p.tf).err && !barRec(p.sym, p.tf).bars.length ? `<p>I couldn't load ${esc(p.sym)} ${p.tf} candles from Delta just now.</p>` : null;
+  const i = I.N - 1, R = readAt(I), c = I.c[i], tf = tfLabel(p.tf), head = `<p><b>${esc(p.sym)} · ${tf}</b> at ${P(c)}.</p>`;
+  if (p.intent === "advice") return head + `<p>I can't tell you whether to trade. What the indicators say: ${esc(R.reading.toLowerCase())}, direction ${R.dir > 0 ? "+" : ""}${R.dir}, character ${R.ch.toLowerCase()}. The Signal test tab shows how readings like this have played out on this market before.</p>`;
+  if (p.intent === "levels"){
+    const F = fibOf(I, 200), near = F.lv.filter(x => !x.ext).sort((a, b) => Math.abs(a.y - c) - Math.abs(b.y - c)).slice(0, 2);
+    const pv = p.sym === sel ? pivotsFor(p.tf) : null;
+    const cand = [I.dHi[i], I.dLo[i], I.bu[i], I.bl[i], I.st[i], ...F.lv.map(x => x.y), ...(pv ? pv.lv.map(x => x[1]) : [])];
+    const above = cand.filter(v => nn(v) && v > c).sort((a, b) => a - b)[0];
+    const below = cand.filter(v => nn(v) && v < c).sort((a, b) => b - a)[0];
+    return head + `<ul><li>Nearest level above: ${nn(above) ? `<b>${P(above)}</b> (${pct((above / c - 1) * 100, 2)})` : "none among the levels I track"}</li><li>Nearest level below: ${nn(below) ? `<b>${P(below)}</b> (${pct((below / c - 1) * 100, 2)})` : "none among the levels I track; price is at or under every one of them"}</li>
+      <li>20-bar range ${P(I.dLo[i])} – ${P(I.dHi[i])}</li><li>Closest Fibonacci levels (200-bar swing): ${near.map(x => `${fibName(x.r)} at ${P(x.y)}`).join(", ")}</li>${I.stDir[i] ? `<li>Supertrend ${I.stDir[i] === 1 ? "support" : "resistance"} at ${P(I.st[i])}</li>` : ""}</ul>`;
+  }
+  if (p.intent === "osc") return head + `<p>RSI(14) is <b>${fmt(I.rsi[i], 0)}</b> and Stochastic %K <b>${fmt(I.sk[i], 0)}</b>. ${I.rsi[i] >= 70 ? "RSI is in overbought territory." : I.rsi[i] <= 30 ? "RSI is in oversold territory." : "RSI is between 30 and 70, so neither overbought nor oversold."} %B is ${pct(I.pb[i], 0, false)} of the Bollinger range. In a strong trend these can stay stretched for a long time.</p>`;
+  if (p.intent === "vol"){
+    const n = I.N - 1, lr = []; for (let j = Math.max(1, n - 100); j < n; j++) lr.push(Math.log(I.c[j] / I.c[j-1]));
+    const m = lr.reduce((a, x) => a + x, 0) / lr.length, sd = Math.sqrt(lr.reduce((a, x) => a + (x - m) ** 2, 0) / (lr.length - 1));
+    return head + `<ul><li>ATR(14): <b>${P(I.atr[i])}</b>, ${pct(I.atr[i] / c * 100, 2, false)} of price per bar</li><li>Realised volatility (last 100 bars): <b>${pct(sd * Math.sqrt(365 * 86400 / TFSEC[p.tf]) * 100, 1, false)}</b> a year</li>
+      <li>Bollinger bandwidth sits at the ${fmt(bwPctile(I, i), 0)}th percentile of the last 250 bars</li><li>A 1.5×ATR stop would be ${P(c - 1.5 * I.atr[i])} for a long or ${P(c + 1.5 * I.atr[i])} for a short</li></ul>`;
+  }
+  if (p.intent === "signals"){
+    const RS = sigTest(I, 5).filter(x => x.S.n >= 5).sort((a, b) => (b.t ?? -9) - (a.t ?? -9)).slice(0, 3);
+    return head + (RS.length ? `<p>Best three over the next 5 bars, by t-value:</p><ul>${RS.map(x => `<li>${esc(x.name)}: ${x.S.n} times, average ${pct(x.S.m, 2)} its way, went its way ${pct(x.S.hit, 0, false)} (t ${fmt(x.t, 1)})</li>`).join("")}</ul><p>See Signal test for the full table and its caveats.</p>` : `<p>Too few signals in the loaded history to say.</p>`);
+  }
+  if (p.intent === "squeeze") return head + `<p>${I.sq[i] ? "<b>Yes, there's a squeeze:</b> the Bollinger Bands sit inside the Keltner Channel." : "No squeeze right now: the Bollinger Bands are outside the Keltner Channel."} Bandwidth is at the ${fmt(bwPctile(I, i), 0)}th percentile of the last 250 bars; regime reads ${esc(R.regime.toLowerCase())}.</p>`;
+  if (p.intent === "trend") return head + `<p>${esc(R.reading)}, direction <b>${R.dir > 0 ? "+" : ""}${R.dir}</b>. ${esc(R.why)}. MACD histogram ${I.mhist[i] >= 0 ? "above" : "below"} zero, Supertrend ${I.stDir[i] === 1 ? "up" : "down"}, +DI ${fmt(I.pdi[i], 0)} against −DI ${fmt(I.mdi[i], 0)}.</p>`;
+  return head + `<p>${esc(R.reading)} (direction ${R.dir > 0 ? "+" : ""}${R.dir}, ${R.ch.toLowerCase()}), regime ${esc(R.regime.toLowerCase())}. RSI ${fmt(I.rsi[i], 0)}, ADX ${fmt(I.adx[i], 0)}, ATR ${pct(I.atr[i] / c * 100, 2, false)} of price.</p>`;
+}
+function rAsk(force){
+  const body = $("anb-ask");
+  if (force || !$("ask-q")){
+    body.innerHTML = `<div class="prose sm"><p>Ask about the four markets in plain words. Answers are worked out on this page from the same Delta candles and indicators as the other tabs. This box is not connected to Claude, so it only understands questions about trend, levels, overbought/oversold, volatility, squeezes and signals.</p></div>
+      <div class="askrow"><input id="ask-q" type="text" placeholder="e.g. Is BTC overbought on 4h?" autocomplete="off" enterkeyhint="send"><button type="button" class="btn" data-an="ask">Ask</button></div>
+      <div class="qchips">${ASK_CHIPS.map(q => `<button type="button" data-askq="${esc(q)}">${esc(q)}</button>`).join("")}</div><div id="ask-log"></div>`;
+  }
+  let pending = false;
+  askLog.forEach(x => { if (x.a === null){ x.a = askAnswer(x.p); if (x.a === null) pending = true; } });
+  const html = askLog.slice().reverse().map(x => `<div class="qa"><div class="q">${esc(x.q)}</div><div class="a">${x.a ?? "<p class='s-mu'>Loading candles…</p>"}</div></div>`).join("");
+  const lg = $("ask-log"); if (lg && lg.dataset.h !== html){ lg.innerHTML = html; lg.dataset.h = html; }
+  return pending;
+}
+function askSubmit(q){
+  q = (q || "").trim(); if (!q) return;
+  askLog.push({q, p: askParse(q), a: null}); if (askLog.length > 30) askLog.shift();
+  const inp = $("ask-q"); if (inp) inp.value = "";
+  rAsk(false);
+}
+
+// ---------- analysis tick and events ----------
+let anLast = 0;
+function anTick(){
+  if (!AN_TABS.includes(tab)) return;
+  const now = Date.now();
+  if (tab === "charts"){ if (anDirty) { anDirty = false; renderAn(false); } else drawCharts(); return; }
+  if (tab === "ask"){ if (askLog.some(x => x.a === null)) rAsk(false); anDirty = false; return; }
+  if (tab === "history" || tab === "signal"){ if (anDirty){ anDirty = false; renderAn(false); } return; }
+  if (anDirty || now - anLast > (tab === "fib" ? 5000 : 2000)){ anDirty = false; anLast = now; renderAn(false); }
+}
+setInterval(anTick, 1000);
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-an-sym],[data-an-tf],[data-fib-lb],[data-ch],[data-ov],[data-sig],[data-sig-h],[data-an],[data-askq]");
+  if (!b || !AN_TABS.includes(tab)) return;
+  const d = b.dataset;
+  if (d.anSym){ if (d.anSym !== sel){ select(d.anSym); CH.end = null; renderAn(true); } return; }
+  if (d.anTf){ anTf = d.anTf; save("an.tf", anTf); CH.end = null; renderAn(true); return; }
+  if (d.fibLb){ fibLb = +d.fibLb; save("an.fibLb", fibLb); renderAn(true); return; }
+  if (d.ch){ chAct(d.ch); return; }
+  if (d.ov){ chShow[d.ov] = !chShow[d.ov]; save("an.ov", chShow); drawCharts(); return; }
+  if (d.sig){ sigCfg.sig = d.sig; save("an.sig", sigCfg); renderAn(true); return; }
+  if (d.sigH){ sigCfg.h = +d.sigH; save("an.sig", sigCfg); renderAn(true); return; }
+  if (d.askq){ askSubmit(d.askq); return; }
+  if (d.an === "retry"){ TFKEYS.forEach(k => { const r = barRec(sel, k); if (!r.bars.length){ r.at = 0; r.err = null; r.p = null; } }); anDirty = true; renderAn(true); return; }
+  if (d.an === "csv"){ downloadCsv(); return; }
+  if (d.an === "histall"){ histAll = !histAll; renderAn(true); return; }
+  if (d.an === "ask"){ askSubmit(($("ask-q") || {}).value); return; }
+});
+document.addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  if (e.target.id === "ask-q"){ e.preventDefault(); askSubmit(e.target.value); return; }
+  if (e.target.classList && e.target.classList.contains("an-q")){
+    e.preventDefault(); const v = e.target.value.trim().toUpperCase();
+    if (T.has(v)){ select(v); CH.end = null; renderAn(true); } else e.target.setCustomValidity("Not a Delta India perpetual symbol"), e.target.reportValidity();
+  }
+});
+document.addEventListener("input", e => { if (e.target.classList && e.target.classList.contains("an-q")) e.target.setCustomValidity(""); });
+
+
+// ---------- tab switching and events ----------
+function renderTab(){
+  ({library: renderLibrary, builder: renderBuilder, risk: renderRisk, paper: renderPaper, journal: renderJournal}[tab] || (() => {}))();
+  if (tab === "desk") drawChart();
+  if (AN_TABS.includes(tab)) renderAn(true);
+}
+function showTab(k){
+  if (!$("tab-" + k)) k = "desk";
+  tab = k; save("rd.tab", tab);
+  document.querySelectorAll("#tabs [data-tab]").forEach(b => { const on = b.dataset.tab === k; b.classList.toggle("on", on); b.setAttribute("aria-current", on ? "page" : "false"); });
+  document.querySelectorAll(".tab").forEach(el => el.hidden = el.id !== "tab-" + k);
+  renderTab();
+}
+function renderDeskState(){
+  const r = realisedToday();
+  $("deskstate").innerHTML = `Paper today <b class="${cls(r)}">${money(r)}</b> · <b style="color:${halted ? "var(--stop)" : "var(--ok)"}">${halted ? "Halted" : "Armed"}</b>`;
+}
+document.addEventListener("click", e => {
+  const tb = e.target.closest("[data-tab]"); if (tb){ showTab(tb.dataset.tab); return; }
+  const sc = e.target.closest("[data-strat]"); if (sc){ libSel = sc.dataset.strat; save("rd.libSel", libSel); libAll = false; renderLibrary(); return; }
+  const lf = e.target.closest("[data-lf]"); if (lf){ libFilter = lf.dataset.lf; renderLibrary(); return; }
+  const cl = e.target.closest("[data-close]"); if (cl){ closePaper(cl.dataset.close, "by hand"); renderPaperLive(true); return; }
+  const a = e.target.closest("[data-rd]"); if (!a) return;
+  const act = a.dataset.rd;
+  if (act === "lib-retry"){ delete HIST[libSym]; renderLibrary(); }
+  else if (act === "lib-all"){ libAll = !libAll; renderLibrary(); }
+  else if (act === "lib-del"){ const s = stratById(libSel); if (s && s.custom && confirm(`Delete "${s.name}"?`)){ customs = customs.filter(x => x.id !== s.id); save("rd.strats", customs); libSel = "ema-trend"; renderLibrary(); } }
+  else if (act === "lib-paper"){ const s = stratById(libSel); if (s){ Object.assign(ticket, {sym: libSym, tag: s.id, stop: s.stopPct, tgt: s.targetPct}); save("rd.ticket", ticket); ptMsg = null; showTab("paper"); } }
+  else if (act === "b-send") builderSend();
+  else if (act === "b-save") builderSave();
+  else if (act === "g-halt"){ halted = true; save("rd.halted", true); logEvent("Desk halted by hand."); renderRisk(); }
+  else if (act === "g-release"){
+    if ($("g-ov").value.trim() !== "OVERRIDE"){ $("g-msg").innerHTML = `<div class="msg bad">Type OVERRIDE exactly to release the halt.</div>`; return; }
+    halted = false; save("rd.halted", false); logEvent(`Halt released with OVERRIDE${realisedToday() <= -dailyLimit() ? ", with today's loss already past the limit" : ""}.`); renderRisk();
+  }
+  else if (act === "pt-buy") placeOrder(1);
+  else if (act === "pt-sell") placeOrder(-1);
+  else if (act === "j-clear"){ if (confirm("Clear every closed paper trade and the desk log?")){ blotter = []; events = []; save("rd.blotter", blotter); save("rd.events", events); renderJournal(); } }
+  renderDeskState();
+});
+document.addEventListener("keydown", e => {
+  if (e.target.id === "b-in" && e.key === "Enter" && !e.shiftKey){ e.preventDefault(); builderSend(); }
+});
+document.addEventListener("change", e => {
+  const el = e.target;
+  if (el.id === "lib-sym"){ libSym = el.value; save("rd.libSym", libSym); libAll = false; renderLibrary(); return; }
+  if (el.dataset.g){ const v = parseFloat(el.value); if (Number.isFinite(v) && v > 0){ guards[el.dataset.g] = v; save("rd.guards", guards); } renderRisk(); return; }
+  if (el.dataset.bf === "signal"){ bDraft.signal = el.value; bDraft.params = Object.assign({}, SIGNALS[el.value].params); renderBForm(); return; }
+  if (el.dataset.tk === "tag"){
+    ticket.tag = el.value; const s = stratById(el.value);
+    if (s){ ticket.stop = s.stopPct; ticket.tgt = s.targetPct; document.querySelector('[data-tk="stop"]').value = s.stopPct; document.querySelector('[data-tk="tgt"]').value = s.targetPct; }
+    save("rd.ticket", ticket); renderPaperLive(); return;
+  }
+});
+document.addEventListener("input", e => {
+  const el = e.target;
+  if (el.dataset.bf && el.dataset.bf !== "signal"){ bDraft[el.dataset.bf] = el.value; if (el.dataset.bf === "name") bDraft.nameSet = !!el.value.trim(); renderBPreview(); return; }
+  if (el.dataset.bp){ bDraft.params[el.dataset.bp] = el.value; renderBPreview(); return; }
+  if (el.dataset.tk && el.dataset.tk !== "tag"){
+    let v = el.value; if (el.dataset.tk === "sym") v = v.trim().toUpperCase();
+    ticket[el.dataset.tk] = v; save("rd.ticket", ticket);
+    if (el.dataset.tk === "sym") subscribe();
+    renderPaperLive();
+  }
+});
+function rdTick(){
+  checkPaper();
+  renderDeskState();
+  if (tab === "paper") renderPaperLive();
+  else if (tab === "library" && HIST[libSym] && !HIST[libSym].loading && !$("lib-sym")) renderLibrary();
+}
+setInterval(rdTick, 1000);
+showTab(tab);
+
+// ---------- loop ----------
+let lastTable = 0, lastSig = 0;
+function render(force){
+  const now = Date.now();
+  renderStatus();
+  if (!force && !dirty.all && !dirty.live) return;
+  renderHeader(); renderWatch(); renderPositions();
+  if (force || now - lastSig > 5000){ compute(); renderStrip(); renderLevels(); renderSignals(); drawChart(); lastSig = now; }
+  if (force || now - lastTable > 3000){ renderTable(); lastTable = now; }
+  dirty.all = dirty.live = false;
+}
+new ResizeObserver(drawChart).observe($("svg"));
+setInterval(render, 500);
+setInterval(() => pollTickers(), 5000);
+setInterval(() => { if (Date.now() - candleAt > 300000) loadCandles(sel); }, 30000);
+
+(async () => {
+  render(true);
+  loadProducts().then(() => { dirty.all = true; });
+  await pollTickers();
+  if (!T.has(sel) && T.size && feed.rest === "ok") sel = T.has("BTCUSD") ? "BTCUSD" : T.keys().next().value;
+  connect();
+  loadCandles(sel);
+  render(true);
+})();
+}
+</script>
+</body>
+</html>
