@@ -4,7 +4,7 @@ Live market desk for Delta Exchange India perpetuals: BTCUSD, PAXGUSD, XAUTUSD a
 
 **Open it:** https://satishkumarpedada.github.io/delta-desk/
 
-Tabs: Board, Overview, Technicals, Fibonacci, Charts, History, Signal test, Ask, plus the strategy library, builder, guardrails, paper terminal and journal.
+Tabs: Board, Overview, Technicals, Fibonacci, Charts, History, Signal test and Ask.
 
 ## How it works
 
