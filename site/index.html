@@ -1611,10 +1611,10 @@ function ovSeries(I){
 }
 function chPanels(I){
   const P = [
-    {id: "price", h: 340, title: "PRICE · BOLLINGER · SUPERTREND", candles: true, band: {u: I.bu, l: I.bl}, fmtY: v => anPx(v),
+    {id: "price", h: 340, title: "PRICE · BOLLINGER", candles: true, band: {u: I.bu, l: I.bl}, fmtY: v => anPx(v),
       lines: [{a: I.bu, col: "rgba(165,180,252,.85)", w: 1.1, dot: false}, {a: I.bl, col: "rgba(165,180,252,.85)", w: 1.1, dot: false}, {a: I.mid, col: "rgba(196,181,253,.55)", w: 1, dash: [2, 3], dot: false},
-        {a: I.e50, col: "#facc15", w: 1.2, dot: false}, {a: I.st, w: 2, runCol: i => I.stDir[i] === 1 ? "#22c55e" : "#f43f5e"}],
-      head: i => `close ${anPx(I.c[i])} · ATR ${anPx(I.atr[i])} · BB ${anPx(I.bl[i])} – ${anPx(I.bu[i])} · ST ${anPx(I.st[i])}`},
+        {a: I.e50, col: "#facc15", w: 1.2, dot: false}],
+      head: i => `close ${anPx(I.c[i])} · ATR ${anPx(I.atr[i])} · BB ${anPx(I.bl[i])} – ${anPx(I.bu[i])}`},
   ];
   if (I.hasVol) P.push({id: "vol", h: 110, title: "VOLUME", bars: {a: I.v}, lines: [{a: I.vavg, col: COL.amber, w: 1.5}], head: i => `${fmt(I.v[i], 0)} · 20-bar avg ${fmt(I.vavg[i], 0)}`});
   P.push(
@@ -1638,7 +1638,7 @@ function rCharts(force){
     const P = chPanels(I);
     body.innerHTML = tfRow(anTf) + `
       <div class="legend"><span><i style="background:${COL.white}"></i>Close</span><span><i style="background:${COL.blue}"></i>Bollinger 20,2</span><span><i style="background:#facc15"></i>EMA 50</span>
-        <span><i style="background:${COL.ok}"></i>Supertrend up · +DI</span><span><i style="background:${COL.stop}"></i>Supertrend down · −DI</span><span><i style="background:${COL.cyan}"></i>MACD</span><span><i style="background:${COL.amber}"></i>MACD signal</span></div>
+        <span><i style="background:${COL.ok}"></i>+DI</span><span><i style="background:${COL.stop}"></i>−DI</span><span><i style="background:${COL.cyan}"></i>MACD</span><span><i style="background:${COL.amber}"></i>MACD signal</span></div>
       <div class="chtools"><button type="button" data-ch="left">‹‹</button><button type="button" data-ch="out">−</button><button type="button" data-ch="in">+</button>
         <button type="button" data-ch="right">››</button><button type="button" data-ch="latest">Latest</button><button type="button" data-ch="all">All</button>
         <span class="rng" id="ch-rng"></span><span class="rt" id="ch-cnt"></span></div>
