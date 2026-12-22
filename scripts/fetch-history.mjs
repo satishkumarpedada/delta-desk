@@ -6,7 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 const API = process.env.DELTA_API || "https://api.india.delta.exchange";
 const SYMBOLS = ["BTCUSD", "PAXGUSD", "XAUTUSD", "SILVERUSD"];
 const TFS = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "2h": 7200, "4h": 14400, "6h": 21600, "1d": 86400, "1w": 604800 };
-const WANT = 520;                      // a little over 500 so every timeframe keeps 500+
+const WANT = 1020;                     // a little over 1000 so every timeframe keeps 1000 where Delta has them
 const OUT = new URL("../site/data/", import.meta.url);
 const PREV = (process.env.PREV_BASE || "").replace(/\/?$/, "/");
 const UA = "delta-desk-history/1.0 (+github pages)";
@@ -25,7 +25,7 @@ async function getJSON(url){
 async function candles(sym, tf){
   const sec = TFS[tf], now = Math.floor(Date.now() / 1000), stop = now - sec * (WANT + 2);
   const m = new Map(); let end = now;
-  for (let k = 0; k < 6 && end > stop; k++){
+  for (let k = 0; k < 12 && end > stop; k++){
     const j = await getJSON(`${API}/v2/history/candles?resolution=${tf}&symbol=${sym}&start=${stop}&end=${end}`);
     if (!j || j.success === false) throw new Error(JSON.stringify(j && j.error || j).slice(0, 200));
     const got = (j.result || []).map(c => [+c.time, +c.open, +c.high, +c.low, +c.close, +(c.volume || 0)])

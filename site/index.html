@@ -972,7 +972,7 @@ const TFS = [["1m",60,"1 min"],["3m",180,"3 min"],["5m",300,"5 min"],["15m",900,
 const TFSEC = {}, TFNAME = {};
 TFS.forEach(([k, s, n]) => { TFSEC[k] = s; TFNAME[k] = n; });
 const TFKEYS = TFS.map(x => x[0]);
-const NBARS = 500;
+const NBARS = 1000;
 const AN_TABS = ["overview", "technicals", "fib", "charts", "history", "news", "ask"];
 const BARS = new Map();
 let anTf = load("an.tf", "1h"); if (!TFSEC[anTf]) anTf = "1h";
@@ -995,7 +995,7 @@ function toBar(a){
 const okBar = b => [b.t, b.o, b.h, b.l, b.c].every(Number.isFinite) && b.c > 0 && b.h >= b.l;
 function mergeBars(a, b){
   const m = new Map(); a.forEach(x => m.set(x.t, x)); b.forEach(x => m.set(x.t, x));
-  return [...m.values()].sort((x, y) => x.t - y.t).slice(-1000);
+  return [...m.values()].sort((x, y) => x.t - y.t).slice(-1100);
 }
 async function savedBars(s, tf){
   if (!/^https?:$/.test(location.protocol)) return null;
@@ -1028,7 +1028,7 @@ async function deltaBars(s, tf, fromT){
   const sec = TFSEC[tf], now = Math.floor(Date.now()/1000);
   let out = [], end = now;
   const stop = fromT ? fromT - sec : now - sec * (NBARS + 3);
-  for (let k = 0; k < 4 && end > stop; k++){
+  for (let k = 0; k < 8 && end > stop; k++){
     const r = await qJSON(`/v2/history/candles?resolution=${tf}&symbol=${encodeURIComponent(s)}&start=${stop}&end=${end}`);
     const got = (r || []).map(toBar).filter(okBar);
     if (!got.length) break;
@@ -1290,7 +1290,7 @@ function mktBar(){
   if (AN_TABS.includes(tab)){
     const r = barRec(sel, anTf);
     h = `<b>${r.bars.length}</b> ${tfLabel(anTf)} bars · ${srcText(r)}${CORE.includes(sel) ? "" : " · only the four markets have a saved copy"}`;
-  } else h = `<b>${T.size || "—"}</b> perpetuals on Delta India, live. Saved history of 520 bars per timeframe for the four markets; the board reads 1 hour candles.`;
+  } else h = `<b>${T.size || "—"}</b> perpetuals on Delta India, live. Saved history of up to 1000 bars per timeframe for the four markets; the board reads 1 hour candles.`;
   if (n.dataset.h !== h){ n.innerHTML = h; n.dataset.h = h; }
 }
 function updAnBar(){ mktBar(); }
@@ -1448,7 +1448,7 @@ function rTech(){
 // ---------- canvas charts ----------
 const COL = {ink: "#f4f7fb", dim: "#c9d3df", mut: "#6e8299", rule: "#1b2c45", grid: "rgba(40,62,96,.55)", ok: "#22c55e", stop: "#f43f5e",
   blue: "#818cf8", amber: "#f59e0b", cyan: "#22d3ee", pink: "#ec4899", violet: "#a78bfa", lime: "#a3e635", white: "#ffffff", sky: "#60a5fa"};
-const CH = {n: 200, end: null, hover: null, hp: null, hy: null, drag: null, key: ""};
+const CH = {n: 1000, end: null, hover: null, hp: null, hy: null, drag: null, key: ""};
 let chShow = load("an.ov", {"Close": true, "RSI": true, "Direction": true});
 function chRange(N){
   const n = Math.max(10, Math.min(CH.n, N));
@@ -1665,7 +1665,7 @@ function drawChartsNow(){
     const hh = $("chh-" + p.id); if (hh) hh.textContent = p.head(hi) + (nn(CH.hover) && CH.hover < I.N ? `  · ${tWhen(I.t[hi], I.tf)}` : "");
   });
   $("ch-rng").textContent = `${tWhen(I.t[R.s], I.tf)} → ${tWhen(I.t[Math.min(R.e, I.N - 1)], I.tf)}`;
-  $("ch-cnt").textContent = `${Math.min(R.e, I.N - 1) - R.s + 1} of ${I.N} ${anTf} bars`;
+  $("ch-cnt").textContent = `${Math.min(R.e, I.N - 1) - R.s + 1} of ${I.N} ${anTf} bars${I.N < 1000 ? " · all Delta has for now" : ""}`;
 }
 function chIdx(cv, clientX){
   const g = cv._geo; if (!g) return null;
@@ -1709,7 +1709,7 @@ function chAct(a){
   else if (a === "right"){ const ne = R.e + step; CH.end = ne >= I.N - 1 ? null : ne; }
   else if (a === "in") chZoom(1 / 1.5);
   else if (a === "out") chZoom(1.5);
-  else if (a === "latest"){ CH.end = null; CH.n = Math.min(200, I.N); }
+  else if (a === "latest"){ CH.end = null; CH.n = Math.min(1000, I.N); }
   else if (a === "all"){ CH.end = null; CH.n = I.N; }
   drawCharts();
 }
@@ -1733,7 +1733,7 @@ function fibName(r){ return (r * 100).toFixed(r * 100 % 1 ? 1 : 0) + "%"; }
 function rFib(){
   needBars(sel, anTf); TFKEYS.forEach(k => needBars(sel, k));
   const r = barRec(sel, anTf), I = series(sel, anTf), body = $("anb-fib");
-  let h = tfRow(anTf) + `<div class="tfrow">${[50, 100, 200, 500].map(n => `<button type="button" data-fib-lb="${n}" class="${n === fibLb ? "on" : ""}">last ${n} bars</button>`).join("")}</div>`;
+  let h = tfRow(anTf) + `<div class="tfrow">${[50, 100, 200, 500, 1000].map(n => `<button type="button" data-fib-lb="${n}" class="${n === fibLb ? "on" : ""}">last ${n} bars</button>`).join("")}</div>`;
   if (!I){ body.innerHTML = h + waitMsg(r); return; }
   const F = fibOf(I, fibLb), lb = Math.min(fibLb, I.N);
   const rows = F.lv.slice().sort((a, b) => b.y - a.y);
@@ -1791,7 +1791,7 @@ function rHistory(){
   const upPct = I.c.slice(0, n).filter((x, i) => x > I.o[i]).length / n * 100;
   let best = 1, worst = 1; for (let i = 2; i < n; i++){ const ch = c[i] / c[i-1]; if (ch > c[best] / c[best-1]) best = i; if (ch < c[worst] / c[worst-1]) worst = i; }
   const last = I.c[I.N - 1];
-  const rets = [1, 5, 20, 50, 100, 250, 500].filter(k => k < I.N).map(k => `<div><small>${k} bar${k > 1 ? "s" : ""}</small><b class="${cls(last / I.c[I.N - 1 - k] - 1)}">${pct((last / I.c[I.N - 1 - k] - 1) * 100, 2)}</b></div>`).join("");
+  const rets = [1, 5, 20, 50, 100, 250, 500, 1000].filter(k => k < I.N).map(k => `<div><small>${k} bar${k > 1 ? "s" : ""}</small><b class="${cls(last / I.c[I.N - 1 - k] - 1)}">${pct((last / I.c[I.N - 1 - k] - 1) * 100, 2)}</b></div>`).join("");
   h += `<div class="tcards">
     ${card("REALISED VOL", pct(vol, 1, false), "", "", `annualised from ${lr.length} closed ${tfLabel(anTf)} bars (trades 24/7)`)}
     ${card("MAX DRAWDOWN", pct(mdd * 100, 1), "", "", `close to close, low on ${tWhen(I.t[ddAt], anTf)}`)}
