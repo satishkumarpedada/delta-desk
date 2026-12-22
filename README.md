@@ -4,7 +4,11 @@ Live market desk for Delta Exchange India perpetuals: BTCUSD, PAXGUSD, XAUTUSD a
 
 **Open it:** https://satishkumarpedada.github.io/delta-desk/
 
-Tabs: Board, Overview, Technicals, Fibonacci, Charts, History, Signal test and Ask.
+Tabs: Board, Overview, Technicals, Fibonacci, Charts, History, News and Ask. Every chart has crosshairs.
+
+News: the scheduled workflow saves recent headlines for each market and for macro themes from Google News RSS (Bing News RSS as a fallback) into `site/data/news_*.json`. No keys are used.
+
+Ask: works without a key using built-in answers from the desk's own readings. To have Claude answer, paste your own Anthropic API key in the Ask tab. The key is kept only in that browser's local storage and sent only to Anthropic; it is never in this repository or the page's code. Each question is billed to the Console account that owns the key. Use Forget key to remove it.
 
 ## How it works
 
