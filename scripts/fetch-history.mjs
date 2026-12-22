@@ -68,6 +68,9 @@ function rssItems(xml){
   }
   return out;
 }
+// price tickers, odds pages and converter pages carry no news
+const NEWS_JUNK = /live exchange rate|prediction (?:&|and) odds|\bprice (?:at|on) \d|\bto [A-Z0-9]{2,} - |price prediction|price today/i;
+const NEWS_JUNK_SRC = /^(?:bleap|og prediction markets|coincodex|changelly|coinmarketcap|coingecko|investing\.com india)$/i;
 async function newsFor(q){
   const urls = [`https://news.google.com/rss/search?q=${encodeURIComponent(q + " when:3d")}&hl=en-IN&gl=IN&ceid=IN:en`,
                 `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&format=rss&qft=interval%3d%227%22`];
@@ -85,7 +88,7 @@ const THEMES = [["Rates & Fed", /\b(fed|fomc|powell|rate cut|rate hike|interest 
 async function writeNews(){
   for (const [key, qs] of Object.entries(NEWSQ)){
     const seen = new Set(), all = [];
-    for (const q of qs){ for (const it of await newsFor(q)){ const k = it.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").slice(0, 80); if (seen.has(k)) continue; seen.add(k); all.push(it); } await sleep(400); }
+    for (const q of qs){ for (const it of await newsFor(q)){ const k = it.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").slice(0, 80); if (seen.has(k) || NEWS_JUNK.test(it.title) || NEWS_JUNK_SRC.test(it.source || "")) continue; seen.add(k); all.push(it); } await sleep(400); }
     all.sort((a, b) => b.at - a.at);
     const items = all.slice(0, 30).map(it => ({...it, themes: THEMES.filter(([, re]) => re.test(it.title)).map(([n]) => n).slice(0, 2)}));
     let doc = {key, updated: new Date().toISOString(), items};
