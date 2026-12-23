@@ -22,14 +22,14 @@ async function getJSON(url){
     } catch (e){ if (k === 2) throw e; await sleep(1000 * (k + 1)); }
   }
 }
-async function candles(sym, tf){
+async function candles(sym, tf, any = false){   // any: funding and OI series, which can be zero or negative
   const sec = TFS[tf], now = Math.floor(Date.now() / 1000), stop = now - sec * (WANT + 2);
   const m = new Map(); let end = now;
   for (let k = 0; k < 12 && end > stop; k++){
     const j = await getJSON(`${API}/v2/history/candles?resolution=${tf}&symbol=${sym}&start=${stop}&end=${end}`);
     if (!j || j.success === false) throw new Error(JSON.stringify(j && j.error || j).slice(0, 200));
     const got = (j.result || []).map(c => [+c.time, +c.open, +c.high, +c.low, +c.close, +(c.volume || 0)])
-      .filter(a => a.slice(0, 5).every(Number.isFinite) && a[4] > 0);
+      .filter(a => a.slice(0, 5).every(Number.isFinite) && (any || a[4] > 0));
     if (!got.length) break;
     got.forEach(a => m.set(a[0], a));
     const first = Math.min(...got.map(a => a[0]));
@@ -101,12 +101,14 @@ async function writeNews(){
 await mkdir(OUT, { recursive: true });
 const report = { updated: new Date().toISOString(), files: {} };
 let fresh = 0, kept = 0, missing = 0;
+// Price candles, plus Delta's funding-rate (FUNDING:) and open-interest (OI:) history for the Charts tab.
+for (const kind of ["", "FUNDING", "OI"])
 for (const sym of SYMBOLS){
   for (const tf of Object.keys(TFS)){
-    const file = `${sym}_${tf}.json`;
+    const file = kind ? `${kind}_${sym}_${tf}.json` : `${sym}_${tf}.json`;
     let doc = null, note;
     try {
-      const c = await candles(sym, tf);
+      const c = await candles(kind ? `${kind}:${sym}` : sym, tf, !!kind);
       if (c.length){ doc = { symbol: sym, resolution: tf, updated: new Date().toISOString(), source: API, candles: c }; note = "fresh"; fresh++; }
       else note = "Delta returned no candles";
     } catch (e){ note = "fetch failed: " + e.message; }
@@ -117,7 +119,7 @@ for (const sym of SYMBOLS){
     }
     if (doc) await writeFile(new URL(file, OUT), JSON.stringify(doc));
     report.files[file] = { bars: doc ? doc.candles.length : 0, updated: doc ? doc.updated : null, note };
-    console.log(`${file.padEnd(20)} ${String(doc ? doc.candles.length : 0).padStart(4)} bars  ${note}`);
+    console.log(`${file.padEnd(26)} ${String(doc ? doc.candles.length : 0).padStart(4)} bars  ${note}`);
     await sleep(200);
   }
 }

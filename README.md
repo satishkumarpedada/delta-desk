@@ -13,7 +13,7 @@ Ask: works without a key using built-in answers from the desk's own readings. To
 ## How it works
 
 - `site/index.html` is the whole app. Live prices come straight from Delta's public websocket in your browser.
-- Every 15 minutes a GitHub Action runs `scripts/fetch-history.mjs`, which pulls about 1020 candles for each of the four markets on 11 timeframes (1m to 1w) from Delta's public candles API and publishes them with the page as `data/<SYMBOL>_<tf>.json`. The page loads that saved copy first, then tops it up from Delta directly when your browser can reach it.
+- Every 15 minutes a GitHub Action runs `scripts/fetch-history.mjs`, which pulls about 1020 candles, plus funding-rate and open-interest history, for each of the four markets on 11 timeframes (1m to 1w) from Delta's public candles API and publishes them with the page as `data/<SYMBOL>_<tf>.json`. The page loads that saved copy first, then tops it up from Delta directly when your browser can reach it.
 - If Delta can't be reached during a run, the previously published file is kept.
 - Public market data only: no API keys, no sign-in, no orders.
 

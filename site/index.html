@@ -1024,13 +1024,13 @@ function qPump(){
   }).finally(() => { QJ.busy--; qPump(); });
   qPump();
 }
-async function deltaBars(s, tf, fromT){
+async function deltaBars(s, tf, fromT, ok = okBar){
   const sec = TFSEC[tf], now = Math.floor(Date.now()/1000);
   let out = [], end = now;
   const stop = fromT ? fromT - sec : now - sec * (NBARS + 3);
   for (let k = 0; k < 8 && end > stop; k++){
     const r = await qJSON(`/v2/history/candles?resolution=${tf}&symbol=${encodeURIComponent(s)}&start=${stop}&end=${end}`);
-    const got = (r || []).map(toBar).filter(okBar);
+    const got = (r || []).map(toBar).filter(ok);
     if (!got.length) break;
     out = mergeBars(got, out);
     const first = out[0].t;
@@ -1067,6 +1067,50 @@ function needBars(s, tf){
   })();
   return r.p;
 }
+// Funding rate and open interest history: Delta serves them as candles under FUNDING:<symbol> and OI:<symbol>.
+// Funding closes are % per funding interval; OI closes are in coins (PAXG, BTC...), turned into dollars with the bar's price.
+const AUX = new Map();
+const okAux = b => Number.isFinite(b.t) && Number.isFinite(b.c);
+function auxRec(k, s, tf){
+  const key = k + "|" + s + "|" + tf; let r = AUX.get(key);
+  if (!r){ r = {bars: [], at: 0, p: null, ver: 0, err: null}; AUX.set(key, r); }
+  return r;
+}
+function needAux(k, s, tf){
+  const r = auxRec(k, s, tf);
+  if (r.p) return r.p;
+  const age = Date.now() - r.at;
+  if (r.at && (r.bars.length ? age < freshFor(tf) : age < 60000)) return Promise.resolve(r);
+  r.p = (async () => {
+    try {
+      if (!r.bars.length && /^https?:$/.test(location.protocol)){
+        try {
+          const x = await fetch(`data/${k}_${encodeURIComponent(s)}_${tf}.json`, {cache: "no-cache"});
+          if (x.ok){ const j = await x.json(); r.bars = (j.candles || []).map(toBar).filter(okAux).sort((a, b) => a.t - b.t); if (r.bars.length) r.ver++; }
+        } catch(e){}
+      }
+      try {
+        const last = r.bars.length ? r.bars[r.bars.length - 1].t : null;
+        const fresh = await deltaBars(k + ":" + s, tf, last, okAux);
+        if (fresh.length) r.bars = mergeBars(r.bars, fresh);
+        r.err = r.bars.length ? null : "no history from Delta";
+      } catch(e){ if (!r.bars.length) r.err = e.message || "request failed"; }
+    } finally { r.at = Date.now(); r.p = null; r.ver++; anDirty = true; }
+    return r;
+  })();
+  return r.p;
+}
+// Lines the funding and OI history up with the price bars, carrying the last known value forward.
+function alignAux(I, bars, f){
+  const out = new Array(I.N).fill(null); if (!bars.length) return out;
+  const sec = TFSEC[I.tf] || 3600, keep = Math.max(3 * sec, 9 * 3600);
+  let j = 0, cur = null;
+  for (let i = 0; i < I.N; i++){
+    while (j < bars.length && bars[j].t <= I.t[i]){ cur = bars[j]; j++; }
+    if (cur && I.t[i] - cur.t <= keep) out[i] = f(cur, i);
+  }
+  return out;
+}
 // The bar still forming is moved by the live ticker, so readings follow the price between candle refreshes.
 function liveBars(s, tf){
   const b = barRec(s, tf).bars; if (!b.length) return b;
@@ -1085,10 +1129,22 @@ const CALC = new Map();
 function series(s, tf){
   const r = barRec(s, tf), b = liveBars(s, tf);
   if (b.length < 30) return null;
-  const key = r.ver + "|" + b.length + "|" + b[b.length - 1].c + "|" + b[b.length - 1].t;
+  const fr = auxRec("FUNDING", s, tf), oi = auxRec("OI", s, tf);
+  const key = r.ver + "|" + b.length + "|" + b[b.length - 1].c + "|" + b[b.length - 1].t + "|" + fr.ver + "|" + oi.ver;
   const c = CALC.get(bk(s, tf));
   if (c && c.key === key) return c.I;
-  const I = calc(b, tf); CALC.set(bk(s, tf), {key, I});
+  const I = calc(b, tf);
+  I.fund = alignAux(I, fr.bars, x => x.c);
+  I.oiUsd = alignAux(I, oi.bars, (x, i) => x.c * I.c[i]);
+  const t = T.get(s);
+  if (t && t.at && Date.now() - t.at < 120000){ // the forming bar takes the live ticker's funding and OI
+    if (nn(t.fund)) I.fund[I.N - 1] = t.fund;
+    if (nn(t.oiUsd)) I.oiUsd[I.N - 1] = t.oiUsd;
+  }
+  I.fundErr = fr.bars.length ? null : fr.err; I.oiErr = oi.bars.length ? null : oi.err;
+  I.atrAvg = smaS(I.atr, 50);
+  I.atrPct = I.atr.map((a, i) => nn(a) && I.c[i] ? a / I.c[i] * 100 : null);
+  CALC.set(bk(s, tf), {key, I});
   return I;
 }
 
@@ -1486,7 +1542,7 @@ function drawPanel(cv, spec, I, R){
     if (spec.candles){ take(I.h); take(I.l); }
     if (spec.hist) { take(spec.hist.a); lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
     if (spec.bars) { take(spec.bars.a); lo = 0; }
-    if (spec.fill0) { take(spec.fill0); }
+    if (spec.fill0) { take(spec.fill0); if (Number.isFinite(lo)){ lo = Math.min(lo, 0); hi = Math.max(hi, 0); } }
     (spec.levels || []).forEach(x => { if (nn(x.y)){ lo = Math.min(lo, x.y); hi = Math.max(hi, x.y); } });
     if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
     if (hi === lo){ hi += 1; lo -= 1; }
@@ -1610,26 +1666,34 @@ function ovSeries(I){
     ...(I.hasVol ? [["Volume", I.v, "#94a3b8"], ["OBV", I.obv, COL.lime]] : []), ["Direction", I.dir, COL.pink]];
 }
 function chPanels(I){
+  const D = decs(sel), day = i => Math.floor(I.t[i] / 86400) !== Math.floor(I.t[i - 1] / 86400);
+  const oiCh = i => { const j = i - 20; return nn(I.oiUsd[i]) && j >= 0 && nn(I.oiUsd[j]) && I.oiUsd[j] ? (I.oiUsd[i] / I.oiUsd[j] - 1) * 100 : null; };
   const P = [
     {id: "price", h: 340, title: "PRICE · BOLLINGER", candles: true, band: {u: I.bu, l: I.bl}, fmtY: v => anPx(v),
       lines: [{a: I.bu, col: "rgba(165,180,252,.85)", w: 1.1, dot: false}, {a: I.bl, col: "rgba(165,180,252,.85)", w: 1.1, dot: false}, {a: I.mid, col: "rgba(196,181,253,.55)", w: 1, dash: [2, 3], dot: false},
-        {a: I.e50, col: "#facc15", w: 1.2, dot: false}],
-      head: i => `close ${anPx(I.c[i])} · ATR ${anPx(I.atr[i])} · BB ${anPx(I.bl[i])} – ${anPx(I.bu[i])}`},
+        {a: I.e20, col: "#38bdf8", w: 1.2, dot: false}, {a: I.e50, col: "#facc15", w: 1.2, dot: false}, {a: I.e200, col: "#f472b6", w: 1.5, dot: false},
+        {a: I.vwap, col: "#fb923c", w: 1.4, dash: [5, 3], brk: day, dot: false}],
+      head: i => `close ${anPx(I.c[i])} · BB ${anPx(I.bl[i])} – ${anPx(I.bu[i])} · EMA 20 ${anPx(I.e20[i])} · 50 ${anPx(I.e50[i])} · 200 ${nn(I.e200[i]) ? anPx(I.e200[i]) : "—"}${nn(I.vwap[i]) ? " · VWAP " + anPx(I.vwap[i]) : ""}`},
+    {id: "adx", h: 160, title: "ADX 14 · DMI", lines: [{a: I.adx, col: "#f8fafc", w: 2}, {a: I.pdi, col: COL.ok, w: 1.6}, {a: I.mdi, col: COL.stop, w: 1.6}], guides: [20, 25, 40],
+      zones: [{from: 25, to: 100, col: "rgba(34,211,238,.06)"}], head: i => `ADX ${fmt(I.adx[i], 0)} · +DI ${fmt(I.pdi[i], 0)} · −DI ${fmt(I.mdi[i], 0)}${nn(I.adx[i]) ? (I.adx[i] >= 25 ? " · trending " + (I.pdi[i] >= I.mdi[i] ? "up" : "down") : " · no strong trend") : ""}`},
+    {id: "rsi", h: 150, title: "RSI 14", lines: [{a: I.rsi, col: COL.sky, w: 2, glow: true}], fixed: [0, 100], guides: [30, 50, 70],
+      zones: [{from: 70, to: 100, col: "rgba(244,63,94,.13)"}, {from: 0, to: 30, col: "rgba(34,197,94,.13)"}], head: i => fmt(I.rsi[i], 1)},
+    {id: "macd", h: 170, title: "MACD 12/26/9", hist: {a: I.mhist}, lines: [{a: I.macd, col: COL.cyan, w: 1.8}, {a: I.msig, col: COL.amber, w: 1.6}], head: i => `hist ${fmt(I.mhist[i], D)} · line ${fmt(I.macd[i], D)} · signal ${fmt(I.msig[i], D)}`},
   ];
   if (I.hasVol) P.push({id: "vol", h: 110, title: "VOLUME", bars: {a: I.v}, lines: [{a: I.vavg, col: COL.amber, w: 1.5}], head: i => `${fmt(I.v[i], 0)} · 20-bar avg ${fmt(I.vavg[i], 0)}`});
   P.push(
-    {id: "rsi", h: 150, title: "RSI 14", lines: [{a: I.rsi, col: COL.sky, w: 2, glow: true}], fixed: [0, 100], guides: [30, 50, 70],
-      zones: [{from: 70, to: 100, col: "rgba(244,63,94,.13)"}, {from: 0, to: 30, col: "rgba(34,197,94,.13)"}], head: i => fmt(I.rsi[i], 1)},
-    {id: "macd", h: 170, title: "MACD 12/26/9", hist: {a: I.mhist}, lines: [{a: I.macd, col: COL.cyan, w: 1.8}, {a: I.msig, col: COL.amber, w: 1.6}], head: i => `hist ${fmt(I.mhist[i], decs(sel))} · line ${fmt(I.macd[i], decs(sel))} · signal ${fmt(I.msig[i], decs(sel))}`},
-    {id: "adx", h: 160, title: "ADX 14 · DMI", lines: [{a: I.adx, col: "#f8fafc", w: 2}, {a: I.pdi, col: COL.ok, w: 1.6}, {a: I.mdi, col: COL.stop, w: 1.6}], guides: [20, 25, 40],
-      zones: [{from: 25, to: 100, col: "rgba(34,211,238,.06)"}], head: i => `ADX ${fmt(I.adx[i], 0)} · +DI ${fmt(I.pdi[i], 0)} · −DI ${fmt(I.mdi[i], 0)}`},
-    {id: "dir", h: 160, title: "DIRECTION", fill0: I.dir, fixed: [-100, 100], guides: [-50, 0, 50], head: i => nn(I.dir[i]) ? (I.dir[i] > 0 ? "+" : "") + I.dir[i] : "—"},
-    {id: "ovl", h: 280, title: "OVERLAY · each series scaled to its own range, shapes compare, levels do not", overlay: true, fixed: [0, 100], guides: [0, 50, 100], fmtY: v => fmt(v, 0) + "%", head: () => ""}
+    {id: "atr", h: 140, title: "ATR 14 · normal swing per bar", lines: [{a: I.atr, col: COL.violet, w: 2, glow: true}, {a: I.atrAvg, col: "rgba(226,232,240,.55)", w: 1.2, dash: [4, 3]}], fmtY: v => anPx(v),
+      head: i => nn(I.atr[i]) ? `${anPx(I.atr[i])} (${fmt(I.atrPct[i], 2)}% of price) · 50-bar avg ${anPx(I.atrAvg[i])} · 1.5×ATR stop ${anPx(I.c[i] - 1.5 * I.atr[i])} long / ${anPx(I.c[i] + 1.5 * I.atr[i])} short` : "—"},
+    {id: "fund", h: 130, title: "FUNDING RATE · % per funding interval", fill0: I.fund, fmtY: v => fmt(v, 4) + "%",
+      head: i => nn(I.fund[i]) ? `${I.fund[i] > 0 ? "+" : ""}${fmt(I.fund[i], 4)}% · ${I.fund[i] > 0 ? "longs pay shorts" : I.fund[i] < 0 ? "shorts pay longs" : "flat"}` : (I.fundErr ? "no funding history: " + I.fundErr : "loading funding history…")},
+    {id: "oi", h: 130, title: "OPEN INTEREST · USD", area: I.oiUsd, lines: [{a: I.oiUsd, col: "#2dd4bf", w: 1.8}], fmtY: v => usd(v),
+      head: i => nn(I.oiUsd[i]) ? `${usd(I.oiUsd[i])}${nn(oiCh(i)) ? " · " + pct(oiCh(i), 1) + " over 20 bars" : ""}` : (I.oiErr ? "no open interest history: " + I.oiErr : "loading open interest history…")},
+    {id: "dir", h: 160, title: "DIRECTION", fill0: I.dir, fixed: [-100, 100], guides: [-50, 0, 50], head: i => nn(I.dir[i]) ? (I.dir[i] > 0 ? "+" : "") + I.dir[i] : "—"}
   );
   return P;
 }
 function rCharts(force){
-  needBars(sel, anTf);
+  needBars(sel, anTf); needAux("FUNDING", sel, anTf); needAux("OI", sel, anTf);
   const r = barRec(sel, anTf), I = series(sel, anTf), body = $("anb-charts");
   const key = sel + "|" + anTf + "|" + (I ? "y" : "n") + "|" + (I && I.hasVol);
   if (force || CH.key !== key || !body.querySelector("#ch-wrap") && I){
@@ -1637,8 +1701,8 @@ function rCharts(force){
     if (!I){ body.innerHTML = tfRow(anTf) + waitMsg(r); return; }
     const P = chPanels(I);
     body.innerHTML = tfRow(anTf) + `
-      <div class="legend"><span><i style="background:${COL.white}"></i>Close</span><span><i style="background:${COL.blue}"></i>Bollinger 20,2</span><span><i style="background:#facc15"></i>EMA 50</span>
-        <span><i style="background:${COL.ok}"></i>+DI</span><span><i style="background:${COL.stop}"></i>−DI</span><span><i style="background:${COL.cyan}"></i>MACD</span><span><i style="background:${COL.amber}"></i>MACD signal</span></div>
+      <div class="legend"><span><i style="background:${COL.white}"></i>Close</span><span><i style="background:${COL.blue}"></i>Bollinger 20,2</span><span><i style="background:#38bdf8"></i>EMA 20</span><span><i style="background:#facc15"></i>EMA 50</span><span><i style="background:#f472b6"></i>EMA 200</span><span><i style="background:#fb923c"></i>VWAP (UTC day)</span>
+        <span><i style="background:${COL.ok}"></i>+DI</span><span><i style="background:${COL.stop}"></i>−DI</span><span><i style="background:${COL.violet}"></i>ATR</span><span><i style="background:#2dd4bf"></i>Open interest</span></div>
       <div class="chtools"><button type="button" data-ch="left">‹‹</button><button type="button" data-ch="out">−</button><button type="button" data-ch="in">+</button>
         <button type="button" data-ch="right">››</button><button type="button" data-ch="latest">Latest</button><button type="button" data-ch="all">All</button>
         <span class="rng" id="ch-rng"></span><span class="rt" id="ch-cnt"></span></div>
