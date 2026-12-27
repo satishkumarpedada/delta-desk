@@ -270,6 +270,7 @@ button.lnk{font:inherit;color:var(--ink);background:none;border:0;padding:0;curs
 .tk{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;color:var(--muted)}
 .tk i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .s-up{color:#4ade80} .s-dn{color:#fb7185} .s-hi{color:#fbbf24}
+table.trd td:nth-child(2){min-width:260px;white-space:normal} table.trd tr.main td.m button{font-weight:700}
 .cpanel:before{background:linear-gradient(90deg,#22d3ee,#a78bfa)}
 .cpanel{background:linear-gradient(180deg,#111f36,#0d182b)}
 
@@ -329,6 +330,7 @@ button.lnk{font:inherit;color:var(--ink);background:none;border:0;padding:0;curs
     <button type="button" data-tab="fib">Fibonacci</button>
     <button type="button" data-tab="charts">Charts</button>
     <button type="button" data-tab="history">History</button>
+    <button type="button" data-tab="trades">Entries</button>
     <button type="button" data-tab="news">News</button>
     <button type="button" data-tab="ask">Ask</button>
   </nav>
@@ -410,6 +412,7 @@ button.lnk{font:inherit;color:var(--ink);background:none;border:0;padding:0;curs
   <div class="tab" id="tab-fib" hidden></div>
   <div class="tab" id="tab-charts" hidden></div>
   <div class="tab" id="tab-history" hidden></div>
+  <div class="tab" id="tab-trades" hidden></div>
   <div class="tab" id="tab-news" hidden></div>
   <div class="tab" id="tab-ask" hidden></div>
 
@@ -973,7 +976,7 @@ const TFSEC = {}, TFNAME = {};
 TFS.forEach(([k, s, n]) => { TFSEC[k] = s; TFNAME[k] = n; });
 const TFKEYS = TFS.map(x => x[0]);
 const NBARS = 1000;
-const AN_TABS = ["overview", "technicals", "fib", "charts", "history", "news", "ask"];
+const AN_TABS = ["overview", "technicals", "fib", "charts", "trades", "history", "news", "ask"];
 const BARS = new Map();
 let anTf = load("an.tf", "1h"); if (!TFSEC[anTf]) anTf = "1h";
 let fibLb = load("an.fibLb", 200);
@@ -1313,6 +1316,78 @@ function readAt(I, i = I.N - 1){
 }
 
 
+// ---------- entry and exit rules ----------
+// Trades built from the Direction score. A signal is read when a bar closes and filled at the next bar's open,
+// so nothing uses a price that wasn't known yet. Costs: 0.05% fee plus 0.02% slippage on each side.
+const RULE_COST = 0.0007;
+function runRules(I, P, from = 0){
+  const N = I.N, out = [];
+  const H = I.hdir || [];
+  const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
+  const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
+  // entry triggers: "cross" = Direction crosses +T (long) or -T (short); "rev" = Direction turns back from beyond +T or -T (counter-trend)
+  const upT = (d, dp) => P.mode === "rev" ? d > -P.T && dp <= -P.T : d >= P.T && dp < P.T;
+  const dnT = (d, dp) => P.mode === "rev" ? d < P.T && dp >= P.T : d <= -P.T && dp > -P.T;
+  let pos = null, want = 0, wantAt = -1;
+  const close = (j, px, why) => {
+    const g = pos.side * (px / pos.px - 1) - 2 * RULE_COST;
+    out.push({side: pos.side, i: pos.i, t: I.t[pos.i], px: pos.px, stop0: pos.stop0, tgt: pos.tgt, j, tx: I.t[j], xpx: px, why, ret: g * 100, bars: j - pos.i + 1, sig: pos.sig});
+    pos = null;
+  };
+  for (let i = Math.max(1, from); i < N; i++){
+    // 1. orders decided at the last close fill at this bar's open
+    if (pos && pos.pend){ close(i, I.o[i], pos.pend); }
+    if (!pos && want && wantAt === i - 1 && nn(I.atr[i - 1])){
+      const side = want, px = I.o[i], a = I.atr[i - 1];
+      pos = {side, i, sig: i - 1, px, atr: a, stop: px - side * P.stop * a, stop0: px - side * P.stop * a,
+        tgt: P.tgt ? px + side * P.tgt * a : null, best: px, trailOn: false, pend: null};
+    }
+    want = 0;
+    // 2. inside the bar: stop and target; if both could have been hit, the stop is assumed first
+    if (pos){
+      const s = pos.side;
+      if (s > 0 ? I.l[i] <= pos.stop : I.h[i] >= pos.stop) close(i, s > 0 ? Math.min(I.o[i], pos.stop) : Math.max(I.o[i], pos.stop), pos.trailOn ? "trailing stop" : "stop");
+      else if (pos.tgt !== null && (s > 0 ? I.h[i] >= pos.tgt : I.l[i] <= pos.tgt)) close(i, s > 0 ? Math.max(I.o[i], pos.tgt) : Math.min(I.o[i], pos.tgt), "target");
+    }
+    // 3. at the close: trail the stop, check for a faded Direction, look for a new entry
+    const d = I.dir[i], dp = I.dir[i - 1];
+    if (pos){
+      const s = pos.side;
+      if (P.trail && nn(I.atr[i])){
+        pos.best = s > 0 ? Math.max(pos.best, I.h[i]) : Math.min(pos.best, I.l[i]);
+        const ts = pos.best - s * P.trail * I.atr[i];
+        if (s > 0 ? ts > pos.stop : ts < pos.stop){ pos.stop = ts; pos.trailOn = true; }
+      }
+      if (nn(d) && P.exitAt !== null && P.exitAt !== undefined && (s > 0 ? d <= P.exitAt : d >= -P.exitAt)) pos.pend = "Direction faded";
+      if (nn(d) && nn(dp) && (s > 0 ? (dnT(d, dp) && okS(i)) : (upT(d, dp) && okL(i)))){ pos.pend = "opposite signal"; want = -s; wantAt = i; }
+    } else if (nn(d) && nn(dp) && nn(I.atr[i])){
+      if (upT(d, dp) && okL(i)){ want = 1; wantAt = i; }
+      else if (dnT(d, dp) && okS(i)){ want = -1; wantAt = i; }
+    }
+  }
+  return {trades: out, open: pos, want: want ? {side: want, at: wantAt} : null};
+}
+// Higher-timeframe Direction lined up with each bar, using only higher-timeframe bars that had closed by then.
+const HTF = {"1m": "15m", "3m": "30m", "5m": "1h", "15m": "4h", "30m": "4h", "1h": "4h", "2h": "1d", "4h": "1d", "6h": "1d", "1d": "1w", "1w": null};
+function attachHtf(I, J){
+  I.hdir = new Array(I.N).fill(null); if (!J) return I;
+  const sl = TFSEC[I.tf], sh = TFSEC[J.tf]; let j = -1;
+  for (let i = 0; i < I.N; i++){
+    while (j + 1 < J.N && J.t[j + 1] + sh <= I.t[i] + sl) j++;
+    if (j >= 0) I.hdir[i] = J.dir[j];
+  }
+  return I;
+}
+function ruleStats(tr){
+  const n = tr.length; if (!n) return {n: 0};
+  const w = tr.filter(x => x.ret > 0), l = tr.filter(x => x.ret <= 0);
+  let eq = 1, pk = 1, dd = 0; tr.forEach(x => { eq *= 1 + x.ret / 100; pk = Math.max(pk, eq); dd = Math.max(dd, 1 - eq / pk); });
+  const gw = w.reduce((a, x) => a + x.ret, 0), gl = -l.reduce((a, x) => a + x.ret, 0);
+  return {n, win: w.length / n * 100, avg: tr.reduce((a, x) => a + x.ret, 0) / n, total: (eq - 1) * 100, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : 0),
+    dd: dd * 100, bars: tr.reduce((a, x) => a + x.bars, 0) / n, avgW: w.length ? gw / w.length : 0, avgL: l.length ? -gl / l.length : 0};
+}
+// ---------- end of entry and exit rules ----------
+
 // ---------- shared UI ----------
 const tfLabel = tf => TFNAME[tf] || tf;
 function tWhen(ts, tf){
@@ -1365,7 +1440,7 @@ function renderAn(force){
     el.innerHTML = `<div class="anbody" id="anb-${tab}"></div>`; el.dataset.sym = sel; force = true;
   }
   mktBar();
-  ({overview: rOverview, technicals: rTech, fib: rFib, charts: rCharts, history: rHistory, news: rNews, ask: rAsk})[tab](force);
+  ({overview: rOverview, technicals: rTech, fib: rFib, charts: rCharts, trades: rTrades, history: rHistory, news: rNews, ask: rAsk})[tab](force);
 }
 
 // ---------- Overview ----------
@@ -1625,6 +1700,16 @@ function drawPanel(cv, spec, I, R){
     }
     g.shadowBlur = 0; g.setLineDash([]);
   });
+  (spec.segs || []).forEach(sg => { // a trade from entry to exit
+    if (sg.j < R.s || sg.i > R.e) return; g.strokeStyle = sg.col; g.lineWidth = 1.6; g.setLineDash([4, 3]);
+    g.beginPath(); g.moveTo(X(sg.i), Y(sg.y)); g.lineTo(X(Math.min(sg.j, last)), Y(sg.y2)); g.stroke(); g.setLineDash([]); });
+  (spec.marks || []).forEach(m => { // ▲ long entry below the bar, ▼ short entry above it, ● exit
+    if (m.i < R.s || m.i > last || !nn(m.y)) return; const x = X(m.i), y = Y(m.y), z = 7;
+    g.fillStyle = m.col; g.strokeStyle = "rgba(10,19,34,.9)"; g.lineWidth = 1.5; g.beginPath();
+    if (m.kind === "out"){ g.arc(x, y, 4.5, 0, 7); }
+    else if (m.side > 0){ g.moveTo(x, y + 4); g.lineTo(x - z, y + 4 + z * 1.6); g.lineTo(x + z, y + 4 + z * 1.6); }
+    else { g.moveTo(x, y - 4); g.lineTo(x - z, y - 4 - z * 1.6); g.lineTo(x + z, y - 4 - z * 1.6); }
+    g.closePath(); g.fill(); g.stroke(); });
   (spec.levels || []).forEach(lv => {
     if (!nn(lv.y)) return; const y = Math.round(Y(lv.y)) + 0.5;
     g.strokeStyle = lv.col; g.setLineDash([5, 4]); g.lineWidth = 1.2; g.beginPath(); g.moveTo(L, y); g.lineTo(W - Rr, y); g.stroke(); g.setLineDash([]);
@@ -1834,6 +1919,91 @@ function drawFib(){
   const F = fibOf(I, fibLb), R = {s: F.s, e: I.N - 1, n: I.N - F.s};
   const cols = {0: "#f8fafc", 0.236: COL.violet, 0.382: COL.cyan, 0.5: COL.amber, 0.618: COL.ok, 0.786: COL.pink, 1: "#f8fafc", 1.272: COL.sky, 1.618: "#facc15", 2: "#fb923c"};
   drawPanel(cv, {id: "fib", h: 320, candles: true, fmtY: v => anPx(v), levels: F.lv.filter(x => !x.ext || Math.abs(x.y - F.c) < F.rg * 0.8).map(x => ({y: x.y, col: cols[x.r] || COL.mut, label: (x.ext ? "ext " : "") + fibName(x.r)}))}, I, R);
+}
+
+// ---------- Entries: long and short trades from the Direction score ----------
+// Rule set chosen from a test of about 100 variants on Delta's own candles (5m to 1d, all four markets),
+// tuned on the first 60% of bars and checked on the last 40%. See the rules box on the tab for the plain version.
+const RULE = {mode: "cross", T: 50, ema200: true, adx: 0, htf: 0, stop: 2, tgt: 0, trail: 0, exitAt: 0};
+const MAIN_TF = ["5m", "15m", "1h", "4h", "1d"];
+function trOf(s, tf){
+  const I = series(s, tf); if (!I) return null;
+  const R = runRules(I, RULE), st = ruleStats(R.trades);
+  const forming = I.t[I.N - 1] + TFSEC[tf] > Date.now() / 1000;
+  let k = 0; while (k < I.N && !nn(I.dir[k])) k++;
+  const bh = k + 1 < I.N ? (I.c[I.N - 1] / I.o[k + 1] - 1) * 100 : null;
+  return {I, R, st, forming, bh, side: R.trades.reduce((a, x) => (a[x.side > 0 ? "L" : "S"].push(x), a), {L: [], S: []})};
+}
+function trNow(x){
+  const I = x.I, i = I.N - 1, d = I.dir[i], p = x.R.open, c = I.c[i];
+  if (p){
+    const pnl = p.side * (c / p.px - 1) * 100;
+    return {cls: p.side > 0 ? "s-up" : "s-dn", txt: `${p.side > 0 ? "LONG" : "SHORT"} since ${tWhen(I.t[p.i], I.tf)} at ${anPx(p.px)} · now ${pct(pnl, 2)}${p.pend && x.forming ? " · exit signal forming" : p.pend ? " · exit at next open" : ""}`,
+      stop: `${anPx(p.stop)}${p.trailOn ? " (trailing)" : ""}`};
+  }
+  if (x.R.want){ const w = x.R.want.side;
+    return {cls: "s-hi", txt: `${w > 0 ? "Long" : "Short"} signal ${x.forming ? "forming: counts if this bar closes with Direction " + (w > 0 ? "at +50 or above" : "at −50 or below") : "on the last close: enters at the next open"}`,
+      stop: `about ${anPx(c - w * RULE.stop * I.atr[i])}`}; }
+  const e = I.e200[i], side = nn(e) ? (c > e ? "longs only (price above EMA 200)" : "shorts only (price below EMA 200)") : "EMA 200 not ready";
+  return {cls: "s-mu", txt: `No trade · Direction ${nn(d) ? (d > 0 ? "+" : "") + d : "—"} · ${side}`, stop: "—"};
+}
+function rTrades(){
+  TFKEYS.forEach(k => needBars(sel, k));
+  const body = $("anb-trades");
+  let h = `<div class="sumbox"><div class="a">Entry and exit rules from the Direction score, tested on ${esc(sel)}'s own Delta candles</div>
+    <div class="b">Long: Direction closes at <b>+50 or above</b> after being below it, with price above EMA 200. Short: Direction closes at <b>−50 or below</b> after being above it, with price below EMA 200.
+    Enter at the next bar's open. Stop: <b>2 × ATR(14)</b> from the entry. Exit: Direction closes back at 0 or worse (below 0 for a long, above 0 for a short), filled at the next open, or the opposite signal, or the stop.
+    Results include 0.05% fees and 0.02% slippage each way, and leave out funding and leverage.</div></div>
+    <div class="note">These are past results on up to 1000 bars, not a forecast. In my test the rules lost money on 5 and 15 minute bars once costs were counted, were roughly flat on 1 hour, and made money on 4 hour and 1 day bars, mostly from shorts during the recent fall. A different market phase can give very different results.</div>`;
+  const row = k => {
+    const x = trOf(sel, k);
+    if (!x) return `<tr><td class="m">${k}</td><td colspan="8" class="s-mu">${barRec(sel, k).err ? "couldn't load" : "loading…"}</td></tr>`;
+    const n = trNow(x), st = x.st;
+    return `<tr class="${k === anTf ? "sel" : ""}${MAIN_TF.includes(k) ? " main" : ""}"><td class="m"><button type="button" class="lnk" data-an-tf="${k}">${k}</button></td>
+      <td class="${n.cls}">${n.txt}</td><td class="n">${n.stop}</td><td class="n">${st.n || 0}</td><td class="n">${st.n ? fmt(st.win, 0) + "%" : "—"}</td>
+      <td class="n ${st.n ? cls(st.avg) : ""}">${st.n ? pct(st.avg, 2) : "—"}</td><td class="n ${st.n ? cls(st.total) : ""}">${st.n ? pct(st.total, 1) : "—"}</td>
+      <td class="n">${st.n ? "−" + fmt(st.dd, 1) + "%" : "—"}</td><td class="n ${cls(x.bh)}">${pct(x.bh, 1)}</td></tr>`;
+  };
+  const head = `<thead><tr><th>TF</th><th>NOW</th><th>STOP</th><th>TRADES</th><th>WON</th><th>AVG / TRADE</th><th>TOTAL</th><th>WORST DRAWDOWN</th><th>BUY & HOLD</th></tr></thead>`;
+  h += `<h3 class="sub">Main timeframes</h3><div class="tw"><table class="ov trd">${head}<tbody>${MAIN_TF.map(row).join("")}</tbody></table></div>
+    <h3 class="sub">Other timeframes</h3><div class="tw"><table class="ov trd">${head}<tbody>${TFKEYS.filter(k => !MAIN_TF.includes(k)).map(row).join("")}</tbody></table></div>`;
+  h += tfRow(anTf);
+  const x = trOf(sel, anTf);
+  if (!x){ body.innerHTML = h + waitMsg(barRec(sel, anTf)); return; }
+  const st = x.st, L = ruleStats(x.side.L), S = ruleStats(x.side.S), I = x.I;
+  const sd = (z, nm) => z.n ? `${nm}: ${z.n} trades, ${fmt(z.win, 0)}% won, average ${pct(z.avg, 2)}` : `${nm}: none`;
+  h += `<div class="sumbox"><div class="a">${tfLabel(anTf)} bars: ${st.n ? `${st.n} trades since ${tWhen(I.t[x.R.trades[0].i], anTf)}, total ${pct(st.total, 1)} after costs` : "no finished trades yet in the saved history"}</div>
+    <div class="b">${st.n ? `Average winner ${pct(st.avgW, 2)}, average loser ${pct(st.avgL, 2)}, held ${fmt(st.bars, 0)} bars on average. ${sd(L, "Longs")}. ${sd(S, "Shorts")}. Buy and hold over the same bars: ${pct(x.bh, 1)}.` : "The rules need Direction to cross ±50 on the right side of EMA 200, which hasn't happened in these bars."}</div></div>
+    <div class="cpanel"><div class="ch">PRICE WITH ENTRIES AND EXITS · last 250 bars<b id="chh-tr"></b></div><canvas id="cv-tr" data-cv="tr"></canvas></div>
+    <div class="legend"><span><i style="background:#22c55e"></i>▲ long entry</span><span><i style="background:#f43f5e"></i>▼ short entry</span><span><i style="background:#f8fafc"></i>● exit</span><span><i style="background:#facc15"></i>EMA 200</span></div>`;
+  const tr = x.R.trades.slice(-30).reverse();
+  if (x.R.open) tr.unshift(Object.assign({}, x.R.open, {open: true, t: I.t[x.R.open.i]}));
+  h += `<h3 class="sub">Trades, newest first</h3><div class="tw"><table class="ov"><thead><tr><th>SIDE</th><th>ENTRY</th><th>ENTRY PRICE</th><th>EXIT</th><th>EXIT PRICE</th><th>WHY</th><th>RESULT</th><th>BARS</th></tr></thead><tbody>${tr.map(z => z.open
+      ? `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td colspan="2" class="s-mu">still open, stop ${anPx(z.stop)}</td><td></td><td class="n ${cls(z.side * (I.c[I.N - 1] / z.px - 1))}">${pct(z.side * (I.c[I.N - 1] / z.px - 1) * 100, 2)}</td><td class="n">${I.N - z.i}</td></tr>`
+      : `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td>${tWhen(z.tx, anTf)}</td><td class="n">${anPx(z.xpx)}</td><td>${esc(z.why)}</td><td class="n ${cls(z.ret)}">${pct(z.ret, 2)}</td><td class="n">${z.bars}</td></tr>`).join("") || `<tr><td colspan="8" class="s-mu">No trades yet.</td></tr>`}</tbody></table></div>
+    <div class="prose sm"><p>How the rules were chosen: I tested about 100 variants (entry levels 30 to 75, with and without an EMA 200 or higher-timeframe filter, fixed targets, trailing stops and Direction-based exits) on 5m, 15m, 1h, 4h and 1d bars for all four markets. Each variant was tuned on the first 60% of the bars and checked on the last 40%. No variant made money on most market and timeframe pairs. This one kept a positive average on both parts, which is why it's shown, but the gain comes from the higher timeframes. A stop is checked inside each bar; if a bar could have hit both the stop and the exit, the stop is assumed first.</p></div>`;
+  body.innerHTML = h;
+  const cv = $("cv-tr");
+  if (cv){
+    const mv = e => { chHov(cv, e); drawTr(); };
+    cv.addEventListener("pointermove", mv); cv.addEventListener("pointerdown", mv);
+    cv.addEventListener("pointerleave", () => { CH.hover = CH.hp = CH.hy = null; drawTr(); });
+  }
+  drawTr();
+}
+function drawTr(){
+  const cv = $("cv-tr"), x = trOf(sel, anTf); if (!cv || !x) return;
+  const I = x.I, R = {s: Math.max(0, I.N - 250), e: I.N - 1, n: Math.min(250, I.N)};
+  const all = x.R.trades.concat(x.R.open ? [Object.assign({}, x.R.open, {j: I.N - 1, xpx: I.c[I.N - 1], ret: x.R.open.side * (I.c[I.N - 1] / x.R.open.px - 1) * 100, live: true})] : []);
+  const marks = [], segs = [];
+  all.forEach(z => {
+    marks.push({i: z.i, y: z.side > 0 ? I.l[z.i] : I.h[z.i], side: z.side, kind: "in", col: z.side > 0 ? "#22c55e" : "#f43f5e"});
+    if (!z.live) marks.push({i: z.j, y: z.xpx, kind: "out", col: "#f8fafc"});
+    segs.push({i: z.i, y: z.px, j: z.j, y2: z.xpx, col: z.ret > 0 ? "rgba(74,222,128,.9)" : "rgba(251,113,133,.9)"});
+  });
+  drawPanel(cv, {id: "tr", h: 330, candles: true, fmtY: v => anPx(v), lines: [{a: I.e200, col: "#facc15", w: 1.4, dot: false}], marks, segs}, I, R);
+  const hi = nn(CH.hover) && CH.hover < I.N ? CH.hover : I.N - 1, hh = $("chh-tr");
+  if (hh) hh.textContent = `close ${anPx(I.c[hi])} · Direction ${nn(I.dir[hi]) ? (I.dir[hi] > 0 ? "+" : "") + I.dir[hi] : "—"} · EMA 200 ${nn(I.e200[hi]) ? anPx(I.e200[hi]) : "—"}${nn(CH.hover) ? " · " + tWhen(I.t[hi], anTf) : ""}`;
 }
 
 // ---------- History ----------
@@ -2142,7 +2312,7 @@ function anTick(){
   if (tab === "charts"){ if (anDirty) { anDirty = false; renderAn(false); } else drawCharts(); return; }
   if (tab === "ask"){ if (askLog.some(x => x.local && x.a === null) || anDirty) rAsk(false); anDirty = false; mktBar(); return; }
   if (tab === "history" || tab === "news"){ if (anDirty){ anDirty = false; renderAn(false); } return; }
-  if (anDirty || now - anLast > (tab === "fib" ? 5000 : 2000)){ anDirty = false; anLast = now; renderAn(false); }
+  if (anDirty || now - anLast > (tab === "fib" ? 5000 : tab === "trades" ? 15000 : 2000)){ anDirty = false; anLast = now; renderAn(false); }
 }
 setInterval(anTick, 1000);
 document.addEventListener("click", e => {
