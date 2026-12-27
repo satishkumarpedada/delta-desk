@@ -1313,6 +1313,63 @@ function readAt(I, i = I.N - 1){
 }
 
 
+// ---------- entry and exit rules ----------
+// Trades built from the Direction score. A signal is read when a bar closes and filled at the next bar's open,
+// so nothing uses a price that wasn't known yet. Costs: 0.05% fee plus 0.02% slippage on each side.
+const RULE_COST = 0.0007;
+function runRules(I, P, from = 0){
+  const N = I.N, out = [];
+  const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx));
+  const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx));
+  let pos = null, want = 0, wantAt = -1;
+  const close = (j, px, why) => {
+    const g = pos.side * (px / pos.px - 1) - 2 * RULE_COST;
+    out.push({side: pos.side, i: pos.i, t: I.t[pos.i], px: pos.px, stop0: pos.stop0, tgt: pos.tgt, j, tx: I.t[j], xpx: px, why, ret: g * 100, bars: j - pos.i + 1, sig: pos.sig});
+    pos = null;
+  };
+  for (let i = Math.max(1, from); i < N; i++){
+    // 1. orders decided at the last close fill at this bar's open
+    if (pos && pos.pend){ close(i, I.o[i], pos.pend); }
+    if (!pos && want && wantAt === i - 1 && nn(I.atr[i - 1])){
+      const side = want, px = I.o[i], a = I.atr[i - 1];
+      pos = {side, i, sig: i - 1, px, atr: a, stop: px - side * P.stop * a, stop0: px - side * P.stop * a,
+        tgt: P.tgt ? px + side * P.tgt * a : null, best: px, trailOn: false, pend: null};
+    }
+    want = 0;
+    // 2. inside the bar: stop and target; if both could have been hit, the stop is assumed first
+    if (pos){
+      const s = pos.side;
+      if (s > 0 ? I.l[i] <= pos.stop : I.h[i] >= pos.stop) close(i, s > 0 ? Math.min(I.o[i], pos.stop) : Math.max(I.o[i], pos.stop), pos.trailOn ? "trailing stop" : "stop");
+      else if (pos.tgt !== null && (s > 0 ? I.h[i] >= pos.tgt : I.l[i] <= pos.tgt)) close(i, s > 0 ? Math.max(I.o[i], pos.tgt) : Math.min(I.o[i], pos.tgt), "target");
+    }
+    // 3. at the close: trail the stop, check for a faded Direction, look for a new entry
+    const d = I.dir[i], dp = I.dir[i - 1];
+    if (pos){
+      const s = pos.side;
+      if (P.trail && nn(I.atr[i])){
+        pos.best = s > 0 ? Math.max(pos.best, I.h[i]) : Math.min(pos.best, I.l[i]);
+        const ts = pos.best - s * P.trail * I.atr[i];
+        if (s > 0 ? ts > pos.stop : ts < pos.stop){ pos.stop = ts; pos.trailOn = true; }
+      }
+      if (nn(d) && P.exitAt !== null && P.exitAt !== undefined && (s > 0 ? d <= P.exitAt : d >= -P.exitAt)) pos.pend = "Direction faded";
+      if (nn(d) && nn(dp) && (s > 0 ? (d <= -P.T && dp > -P.T && okS(i)) : (d >= P.T && dp < P.T && okL(i)))){ pos.pend = "opposite signal"; want = -s; wantAt = i; }
+    } else if (nn(d) && nn(dp) && nn(I.atr[i])){
+      if (d >= P.T && dp < P.T && okL(i)){ want = 1; wantAt = i; }
+      else if (d <= -P.T && dp > -P.T && okS(i)){ want = -1; wantAt = i; }
+    }
+  }
+  return {trades: out, open: pos, want: want ? {side: want, at: wantAt} : null};
+}
+function ruleStats(tr){
+  const n = tr.length; if (!n) return {n: 0};
+  const w = tr.filter(x => x.ret > 0), l = tr.filter(x => x.ret <= 0);
+  let eq = 1, pk = 1, dd = 0; tr.forEach(x => { eq *= 1 + x.ret / 100; pk = Math.max(pk, eq); dd = Math.max(dd, 1 - eq / pk); });
+  const gw = w.reduce((a, x) => a + x.ret, 0), gl = -l.reduce((a, x) => a + x.ret, 0);
+  return {n, win: w.length / n * 100, avg: tr.reduce((a, x) => a + x.ret, 0) / n, total: (eq - 1) * 100, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : 0),
+    dd: dd * 100, bars: tr.reduce((a, x) => a + x.bars, 0) / n, avgW: w.length ? gw / w.length : 0, avgL: l.length ? -gl / l.length : 0};
+}
+// ---------- end of entry and exit rules ----------
+
 // ---------- shared UI ----------
 const tfLabel = tf => TFNAME[tf] || tf;
 function tWhen(ts, tf){

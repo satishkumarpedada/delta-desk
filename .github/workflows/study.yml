@@ -1,0 +1,16 @@
+name: Study entry and exit rules
+on:
+  push:
+    branches: [study-rules]
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/study-rules.mjs
+      - run: TFS=1m,3m,30m,2h,6h node scripts/study-rules.mjs | head -25
