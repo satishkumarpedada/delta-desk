@@ -9,7 +9,7 @@ const L = new Function("TFSEC", html.slice(a, b) + "\nreturn {calc, runRules, ru
 const BASE = process.env.DATA_BASE || "https://satishkumarpedada.github.io/delta-desk/data/";
 const SYMS = ["BTCUSD", "PAXGUSD", "XAUTUSD", "SILVERUSD"];
 const GROUPS = { fast: ["5m", "15m"], mid: ["1h"], slow: ["4h", "1d"] };
-const ITER = +(process.env.ITER || 4000);
+const ITER = +(process.env.ITER || 4000);  // set ITER=0 to skip the search
 const bars = async f => { try { const r = await fetch(BASE + f); if (!r.ok) return []; const j = await r.json();
   return (j.candles || []).map(x => ({t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +(x[5] || 0)})).sort((p, q) => p.t - q.t); } catch { return []; } };
 // With SRC=delta the study pulls a longer history straight from Delta's public API, because 1000 bars
@@ -73,7 +73,7 @@ function evalCfg(cfg, list, part){
 }
 const f = (v, d = 2) => (v >= 0 ? "+" : "") + v.toFixed(d);
 const OUT = {};
-for (const g of Object.keys(GROUPS)){
+for (const g of ITER ? Object.keys(GROUPS) : []){
   const list = SER.filter(x => x.g === g); if (!list.length) continue;
   const cand = [];
   for (let k = 0; k < ITER; k++){ const cfg = randCfg(); const tr = evalCfg(cfg, list, "train"); if (tr.n >= list.length * 3) cand.push({cfg, tr}); }
@@ -94,3 +94,15 @@ for (const g of Object.keys(GROUPS)){
   OUT[g] = best.cfg;
 }
 console.log("\nMODEL_JSON " + JSON.stringify(OUT));
+// Fixed trader weights, set by judgment and not tuned: tested once on every bar, so all of it counts as unseen.
+const TRADER = {trend: 0.20, htf: 0.15, dmi: 0.10, macd: 0.10, st: 0.05, vwap: 0.10, don: 0.05, vol: 0.05, obv: 0.05, oi: 0.10, fund: 0.05, rsi: 0, boll: 0};
+const PRE = (o) => Object.assign({W: TRADER, mode: "cross", T: 40, adx: 20, ema200: false, htf: 0, stop: 2.5, trail: 3, tgt: 0, exitAt: 0, minAtr: 0.25}, o);
+const thirds = (x, cfg) => { const sig = cfg.W ? L.modelScore(x.I, cfg.W) : x.I.dir; const tr = L.runRules(x.I, Object.assign({}, cfg, {sig})).trades;
+  const n = x.I.N; return [0, 1, 2].map(k => L.ruleStats(tr.filter(t => t.i >= n * k / 3 && t.i < n * (k + 1) / 3))).concat([L.ruleStats(tr)]); };
+for (const [nm, cfg] of [["trader", PRE({})], ["trader T30", PRE({T: 30})], ["trader T50", PRE({T: 50})], ["trader stop2 trail2.5", PRE({stop: 2, trail: 2.5})], ["trader no ADX gate", PRE({adx: 0})], ["trader no cost filter", PRE({minAtr: 0})], ["direction-only", DIRRULE], ["direction + cost filter", Object.assign({}, DIRRULE, {minAtr: 0.25})]]){
+  console.log(`\n--- ${nm}`);
+  for (const g of Object.keys(GROUPS)){ const list = SER.filter(x => x.g === g); let pos = 0, n = 0, sc = 0;
+    const rows = list.map(x => { const t = thirds(x, cfg); const a = t[3]; if (a.n && a.total > 0) pos++; n += a.n || 0; sc += a.n ? Math.tanh(a.total / (x.atrPct * 10)) : 0;
+      return `${x.s.replace("USD", "")} ${x.tf}: ${a.n || 0}t ${a.n ? (a.total >= 0 ? "+" : "") + a.total.toFixed(1) + "%" : ""} [${t.slice(0, 3).map(z => z.n ? (z.total >= 0 ? "+" : "") + z.total.toFixed(1) : "0").join(" / ")}]`; });
+    console.log(`  ${g}: score ${(sc / list.length).toFixed(3)}, ${pos}/${list.length} positive, ${n} trades :: ${rows.join(" | ")}`); }
+}

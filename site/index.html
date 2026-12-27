@@ -1312,8 +1312,9 @@ const RULE_COST = 0.0007;
 function runRules(I, P, from = 0){
   const N = I.N, out = [];
   const H = I.hdir || [], D = P.sig || I.dir;
-  const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
-  const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
+  const atrOk = i => !P.minAtr || (nn(I.atr[i]) && I.atr[i] / I.c[i] * 100 >= P.minAtr); // skip bars whose normal swing is too small to cover costs
+  const okL = i => atrOk(i) && (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
+  const okS = i => atrOk(i) && (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
   // entry triggers: "cross" = Direction crosses +T (long) or -T (short); "rev" = Direction turns back from beyond +T or -T (counter-trend)
   const upT = (d, dp) => P.mode === "rev" ? d > -P.T && dp <= -P.T : d >= P.T && dp < P.T;
   const dnT = (d, dp) => P.mode === "rev" ? d < P.T && dp >= P.T : d <= -P.T && dp > -P.T;
