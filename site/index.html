@@ -270,6 +270,16 @@ button.lnk{font:inherit;color:var(--ink);background:none;border:0;padding:0;curs
 .tk{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;color:var(--muted)}
 .tk i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
 .s-up{color:#4ade80} .s-dn{color:#fb7185} .s-hi{color:#fbbf24}
+.calls{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:0 0 16px}
+.call{font:inherit;text-align:left;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:4px;min-height:44px}
+.call.on{border-color:var(--watch);box-shadow:inset 0 0 0 1px var(--watch)}
+.call .ctf{font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.call .cs{font-family:var(--mono);font-size:22px;font-weight:800;letter-spacing:.04em}
+.call .cl{font-size:13px;color:var(--ink-dim)} .call .cp{font-size:12px;color:var(--muted)}
+details.more{margin-top:18px;border:1px solid var(--rule);border-radius:6px;background:var(--panel-2);padding:0 16px}
+details.more>summary{cursor:pointer;padding:14px 0;font-size:14px;color:var(--ink-dim)}
+details.more[open]>summary{border-bottom:1px solid var(--rule);margin-bottom:10px}
+@media (max-width:760px){.calls{grid-template-columns:repeat(2,minmax(0,1fr))}.call .cs{font-size:19px}}
 table.trd td:nth-child(2){min-width:260px;white-space:normal} table.trd tr.main td.m button{font-weight:700}
 .cpanel:before{background:linear-gradient(90deg,#22d3ee,#a78bfa)}
 .cpanel{background:linear-gradient(180deg,#111f36,#0d182b)}
@@ -2007,60 +2017,78 @@ function trNow(x){
   if (x.cfg.ema200){ const e = I.e200[i]; why.push(nn(e) ? (c > e ? "longs only (above EMA 200)" : "shorts only (below EMA 200)") : "EMA 200 not ready"); }
   return {cls: "s-mu", txt: `No trade · ${nm} ${nn(d) ? (d > 0 ? "+" : "") + d : "—"}${why.length ? " · " + why.join(" · ") : ""}`, stop: "—"};
 }
+// Plain call for one timeframe: LONG, SHORT or WAIT, with entry, stop and the exit rule.
+function trCall(x){
+  const I = x.I, i = I.N - 1, c = I.c[i], p = x.R.open, d = x.sig[i], T = x.cfg.T, nm = x.m === "wm" ? "score" : "Direction";
+  const ex = s => `Exit when the ${nm} closes back ${s > 0 ? "below" : "above"} 0, or at the stop.`;
+  if (p){ const pnl = p.side * (c / p.px - 1) * 100;
+    return {side: p.side > 0 ? "LONG" : "SHORT", cls: p.side > 0 ? "s-up" : "s-dn", entry: p.px, stop: p.stop, trail: !!p.trailOn,
+      head: `${p.side > 0 ? "LONG" : "SHORT"} since ${tWhen(I.t[p.i], I.tf)} at ${anPx(p.px)}, now ${pct(pnl, 2)}`,
+      line: `Entry ${anPx(p.px)} · Stop ${anPx(p.stop)}`,
+      more: `Stop ${anPx(p.stop)}${p.trailOn ? ", trailing behind the best price" : ""}. ${p.pend ? (x.forming ? "An exit signal is forming on this bar." : "Exit at the next bar's open.") : ex(p.side)}`}; }
+  if (x.R.want){ const w = x.R.want.side, s = c - w * x.cfg.stop * I.atr[i];
+    return {side: w > 0 ? "LONG" : "SHORT", cls: "s-hi", entry: c, stop: s,
+      head: x.forming ? `${w > 0 ? "Long" : "Short"} signal forming` : `${w > 0 ? "LONG" : "SHORT"} at the next bar's open`,
+      line: `${x.forming ? "If this bar closes so · " : ""}Entry ~${anPx(c)} · Stop ~${anPx(s)}`,
+      more: `${x.forming ? `It only counts if this bar closes with the ${nm} ${w > 0 ? "at +" + T + " or above" : "at −" + T + " or below"}. ` : ""}Entry near ${anPx(c)}, stop about ${anPx(s)}. ${ex(w)}`}; }
+  const why = [];
+  if (x.cfg.minAtr && nn(I.atr[i]) && I.atr[i] / c * 100 < x.cfg.minAtr) why.push(["moves too small", `moves are too small to cover costs (ATR ${fmt(I.atr[i] / c * 100, 2)}% of price, needs ${x.cfg.minAtr}%)`]);
+  if (x.cfg.adx && nn(I.adx[i]) && I.adx[i] < x.cfg.adx) why.push(["trend too weak", `the trend is too weak (ADX ${fmt(I.adx[i], 0)}, needs ${x.cfg.adx})`]);
+  if (!why.length) why.push([`${nm} ${nn(d) ? (d > 0 ? "+" : "") + d : "—"}, needs ±${T}`, `the ${nm} is ${nn(d) ? (d > 0 ? "+" : "") + d : "not ready"}, and a trade needs it to close past ±${T}`]);
+  return {side: "WAIT", cls: "s-mu", head: "Wait, no trade now", line: why.map(w => w[0]).join(" · "),
+    more: `No trade because ${why.map(w => w[1]).join(" and ")}. A long starts when the ${nm} closes at +${T} or above${x.cfg.ema200 ? " with price above EMA 200" : ""}; a short at −${T} or below${x.cfg.ema200 ? " with price below EMA 200" : ""}.`};
+}
+let trMore = false;
 function rTrades(){
   TFKEYS.forEach(k => { needBars(sel, k); needAux("FUNDING", sel, k); needAux("OI", sel, k); });
   const body = $("anb-trades"), wm = trModel === "wm", other = wm ? "dir" : "wm";
-  let h = `<div class="tfrow">${[["wm", "Weighted model"], ["dir", "Direction only"]].map(([k, n]) => `<button type="button" data-trm="${k}" class="${trModel === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
-  h += wm ? `<div class="sumbox"><div class="a">Weighted model: 11 charts scored from −1 to +1, added with fixed weights into one score from −100 to +100</div>
-    <div class="b">Long when the score closes at <b>+40 or above</b> after being below it; short at <b>−40 or below</b>. Only when ADX is 20 or more (a trend is there) and ATR is at least 0.25% of price (the swing can cover costs).
-    Enter at the next bar's open. Stop <b>2 × ATR</b>, then trailed <b>2.5 × ATR</b> behind the best price. Exit when the score closes back past 0, or the opposite signal, or the stop.
-    Results include 0.05% fees and 0.02% slippage each way, and leave out funding and leverage.</div></div>`
-    : `<div class="sumbox"><div class="a">Direction only: the Direction score from the Charts tab</div>
-    <div class="b">Long when Direction closes at <b>+50 or above</b> after being below it, with price above EMA 200; short at <b>−50 or below</b>, with price below EMA 200. Only when ATR is at least 0.25% of price.
-    Enter at the next bar's open. Stop <b>2 × ATR</b>. Exit when Direction closes back past 0, or the opposite signal, or the stop. Same costs as the weighted model.</div></div>`;
-  h += `<div class="note">Past results, not a forecast. In my test on up to 8,000 Delta bars per timeframe, neither model made money on 1 hour bars, and on 5 and 15 minute bars most moves were too small to cover costs.
-    On 4 hour and 1 day bars both made money in most markets; the weighted model did best on the gold tokens and worst on Bitcoin 4 hour.</div>`;
-  const row = k => {
-    const x = trOf(sel, k), y = trOf(sel, k, other);
-    if (!x) return `<tr><td class="m">${k}</td><td colspan="9" class="s-mu">${barRec(sel, k).err ? "couldn't load" : "loading…"}</td></tr>`;
-    const n = trNow(x), st = x.st, so = y ? y.st : {n: 0};
-    return `<tr class="${k === anTf ? "sel" : ""}${MAIN_TF.includes(k) ? " main" : ""}"><td class="m"><button type="button" class="lnk" data-an-tf="${k}">${k}</button></td>
-      <td class="${n.cls}">${n.txt}</td><td class="n">${n.stop}</td><td class="n">${st.n || 0}</td><td class="n">${st.n ? fmt(st.win, 0) + "%" : "—"}</td>
-      <td class="n ${st.n ? cls(st.avg) : ""}">${st.n ? pct(st.avg, 2) : "—"}</td><td class="n ${st.n ? cls(st.total) : ""}">${st.n ? pct(st.total, 1) : "—"}</td>
-      <td class="n">${st.n ? "−" + fmt(st.dd, 1) + "%" : "—"}</td><td class="n ${so.n ? cls(so.total) : ""}">${so.n ? pct(so.total, 1) : "no trades"}</td><td class="n ${cls(x.bh)}">${pct(x.bh, 1)}</td></tr>`;
-  };
-  const head = `<thead><tr><th>TF</th><th>NOW</th><th>STOP</th><th>TRADES</th><th>WON</th><th>AVG / TRADE</th><th>TOTAL</th><th>WORST DRAWDOWN</th><th>${wm ? "DIRECTION ONLY" : "WEIGHTED MODEL"}</th><th>BUY & HOLD</th></tr></thead>`;
-  h += `<h3 class="sub">Main timeframes</h3><div class="tw"><table class="ov trd">${head}<tbody>${MAIN_TF.map(row).join("")}</tbody></table></div>
-    <h3 class="sub">Other timeframes</h3><div class="tw"><table class="ov trd">${head}<tbody>${TFKEYS.filter(k => !MAIN_TF.includes(k)).map(row).join("")}</tbody></table></div>`;
-  h += tfRow(anTf);
+  const past = st => st.n ? `<span class="${cls(st.total)}">${pct(st.total, 1)}</span> past, ${st.n} trades` : "no past trades";
+  // 1. what to do now, one card per main timeframe
+  let h = `<div class="calls">${MAIN_TF.map(k => { const x = trOf(sel, k);
+    if (!x) return `<button type="button" class="call${k === anTf ? " on" : ""}" data-an-tf="${k}"><span class="ctf">${tfLabel(k)}</span><b class="cs s-mu">…</b><span class="cl">${barRec(sel, k).err ? "couldn't load" : "loading"}</span></button>`;
+    const q = trCall(x);
+    return `<button type="button" class="call${k === anTf ? " on" : ""}" data-an-tf="${k}"><span class="ctf">${tfLabel(k)}</span><b class="cs ${q.cls}">${q.side}</b><span class="cl">${q.line}</span><span class="cp">${past(x.st)}</span></button>`; }).join("")}</div>`;
   const x = trOf(sel, anTf);
   if (!x){ body.innerHTML = h + waitMsg(barRec(sel, anTf)); return; }
-  const st = x.st, Ls = ruleStats(x.side.L), Ss = ruleStats(x.side.S), I = x.I;
-  const sd = (z, nm) => z.n ? `${nm}: ${z.n} trades, ${fmt(z.win, 0)}% won, average ${pct(z.avg, 2)}` : `${nm}: none`;
-  h += `<div class="sumbox"><div class="a">${tfLabel(anTf)} bars: ${st.n ? `${st.n} trades since ${tWhen(I.t[x.R.trades[0].i], anTf)}, total ${pct(st.total, 1)} after costs` : "no finished trades in the saved history"}</div>
-    <div class="b">${st.n ? `Average winner ${pct(st.avgW, 2)}, average loser ${pct(st.avgL, 2)}, held ${fmt(st.bars, 0)} bars on average. ${sd(Ls, "Longs")}. ${sd(Ss, "Shorts")}. Buy and hold over the same bars: ${pct(x.bh, 1)}.` : "The entry conditions haven't all lined up in these bars, often because the swings are too small to cover costs."}</div></div>
-    <div class="cpanel"><div class="ch">ENTRIES AND EXITS ONLY · last 250 bars<b id="chh-tr"></b></div><canvas id="cv-tr" data-cv="tr"></canvas></div>
-    <div class="cpanel"><div class="ch">${wm ? "WEIGHTED SCORE · ±40 opens a trade, 0 closes it" : "DIRECTION · ±50 opens a trade, 0 closes it"}<b id="chh-trs"></b></div><canvas id="cv-trs" data-cv="trs"></canvas></div>
-    <div class="legend"><span><i style="background:#22c55e"></i>▲ long entry</span><span><i style="background:#f43f5e"></i>▼ short entry</span><span><i style="background:#f8fafc"></i>● exit</span><span><i style="background:rgba(74,222,128,.9)"></i>winning trade</span><span><i style="background:rgba(251,113,133,.9)"></i>losing trade</span></div>`;
+  const I = x.I, st = x.st, q = trCall(x);
+  // 2. the selected timeframe in plain words, results in one line
+  h += `<div class="sumbox"><div class="a">${tfLabel(anTf)}: <span class="${q.cls}">${q.head}</span></div><div class="b">${q.more}</div>
+    <div class="b sm">${st.n ? `Past ${st.n} trades on these bars: ${Math.round(st.n * st.win / 100)} won, total ${pct(st.total, 1)} after costs. Buy and hold: ${pct(x.bh, 1)}.` : "No finished trades on these bars yet."} Past results, not a forecast.</div></div>`;
+  // 3. one chart
+  h += `<div class="cpanel"><div class="ch">ENTRIES AND EXITS · ${tfLabel(anTf)} · last 250 bars<b id="chh-tr"></b></div><canvas id="cv-tr" data-cv="tr"></canvas></div>
+    <div class="legend"><span>▲ long in</span><span>▼ short in</span><span>● out</span><span><i style="background:rgba(74,222,128,.9)"></i>won</span><span><i style="background:rgba(251,113,133,.9)"></i>lost</span></div>`;
+  // 4. everything else, folded away
+  let m = `<div class="tfrow">${[["wm", "Weighted model"], ["dir", "Direction only"]].map(([k, n]) => `<button type="button" data-trm="${k}" class="${trModel === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  m += wm ? `<p class="note">Weighted model: 11 charts each read from −1 to +1 and added with fixed weights into one score from −100 to +100. Long when the score closes at +40 or above, short at −40 or below, only when ADX is 20 or more and ATR is at least 0.25% of price. Enter at the next open. Stop 2 × ATR, trailed 2.5 × ATR behind the best price. Results include 0.05% fees and 0.02% slippage each way, and leave out funding and leverage.</p>`
+    : `<p class="note">Direction only: long when Direction closes at +50 or above with price above EMA 200, short at −50 or below with price below EMA 200, only when ATR is at least 0.25% of price. Enter at the next open. Stop 2 × ATR. Same costs as the weighted model.</p>`;
+  const row = k => { const a = trOf(sel, k), b = trOf(sel, k, other);
+    if (!a) return `<tr><td class="m">${k}</td><td colspan="6" class="s-mu">${barRec(sel, k).err ? "couldn't load" : "loading…"}</td></tr>`;
+    const s = a.st, o = b ? b.st : {n: 0};
+    return `<tr class="${k === anTf ? "sel" : ""}${MAIN_TF.includes(k) ? " main" : ""}"><td class="m"><button type="button" class="lnk" data-an-tf="${k}">${k}</button></td><td class="n">${s.n || 0}</td>
+      <td class="n">${s.n ? fmt(s.win, 0) + "%" : "—"}</td><td class="n ${s.n ? cls(s.total) : ""}">${s.n ? pct(s.total, 1) : "—"}</td><td class="n">${s.n ? "−" + fmt(s.dd, 1) + "%" : "—"}</td>
+      <td class="n ${o.n ? cls(o.total) : ""}">${o.n ? pct(o.total, 1) : "—"}</td><td class="n ${cls(a.bh)}">${pct(a.bh, 1)}</td></tr>`; };
+  m += `<h3 class="sub">Results on every timeframe</h3><div class="tw"><table class="ov"><thead><tr><th>TF</th><th>TRADES</th><th>WON</th><th>TOTAL</th><th>WORST DROP</th><th>${wm ? "DIRECTION ONLY" : "WEIGHTED"}</th><th>BUY & HOLD</th></tr></thead><tbody>${MAIN_TF.concat(TFKEYS.filter(k => !MAIN_TF.includes(k))).map(row).join("")}</tbody></table></div>
+    <p class="note">In my test on up to 8,000 Delta bars per timeframe, neither model made money on 1 hour bars, and on 5 and 15 minute bars most moves were too small to cover costs. On 4 hour and 1 day bars both made money in most markets.</p>`;
   if (wm){
     const P = modelParts(I), i = I.N - 1, sw = Object.values(MODEL.W).reduce((a, v) => a + Math.abs(v), 0);
-    h += `<h3 class="sub">How the score is built, now on ${tfLabel(anTf)} bars</h3><div class="tw"><table class="ov"><thead><tr><th>CHART</th><th>WEIGHT</th><th>READING NOW</th><th>ADDS TO SCORE</th></tr></thead><tbody>${PARTS.filter(([k]) => MODEL.W[k]).map(([k, n]) => {
+    m += `<h3 class="sub">How the score is built, now on ${tfLabel(anTf)} bars</h3><div class="tw"><table class="ov"><thead><tr><th>CHART</th><th>WEIGHT</th><th>READING</th><th>ADDS</th></tr></thead><tbody>${PARTS.filter(([k]) => MODEL.W[k]).map(([k, n]) => {
       const v = P[k][i], c = nn(v) ? MODEL.W[k] * v / sw * 100 : null;
       return `<tr><td>${esc(n)}</td><td class="n">${fmt(MODEL.W[k] / sw * 100, 0)}%</td><td class="n ${cls(v)}">${nn(v) ? (v > 0 ? "+" : "") + fmt(v, 2) : "—"}</td><td class="n ${cls(c)}">${nn(c) ? (c > 0 ? "+" : "") + fmt(c, 0) : "—"}</td></tr>`; }).join("")}
-      <tr class="sel"><td><b>Score</b></td><td class="n">100%</td><td></td><td class="n ${cls(x.sig[i])}"><b>${nn(x.sig[i]) ? (x.sig[i] > 0 ? "+" : "") + x.sig[i] : "—"}</b></td></tr></tbody></table></div>
-      <div class="prose sm"><p>Each reading runs from −1 (bearish) to +1 (bullish). Trend is the EMA 20/50/200 stack; higher timeframe is the Direction score one step up (5m reads 1h, 1h reads 4h, 4h reads 1 day). Funding counts against the crowded side: when longs pay a lot, longs are crowded. Open interest counts with the move when it rises behind it. RSI and Bollinger carry no weight because neither helped in either direction.</p></div>`;
+      <tr class="sel"><td><b>Score</b></td><td class="n">100%</td><td></td><td class="n ${cls(x.sig[i])}"><b>${nn(x.sig[i]) ? (x.sig[i] > 0 ? "+" : "") + x.sig[i] : "—"}</b></td></tr></tbody></table></div>`;
   }
   const tr = x.R.trades.slice(-30).reverse();
   if (x.R.open) tr.unshift(Object.assign({}, x.R.open, {open: true, t: I.t[x.R.open.i]}));
-  h += `<h3 class="sub">Trades, newest first</h3><div class="tw"><table class="ov"><thead><tr><th>SIDE</th><th>ENTRY</th><th>ENTRY PRICE</th><th>EXIT</th><th>EXIT PRICE</th><th>WHY</th><th>RESULT</th><th>BARS</th></tr></thead><tbody>${tr.map(z => z.open
-      ? `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td colspan="2" class="s-mu">still open, stop ${anPx(z.stop)}</td><td></td><td class="n ${cls(z.side * (I.c[I.N - 1] / z.px - 1))}">${pct(z.side * (I.c[I.N - 1] / z.px - 1) * 100, 2)}</td><td class="n">${I.N - z.i}</td></tr>`
-      : `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td>${tWhen(z.tx, anTf)}</td><td class="n">${anPx(z.xpx)}</td><td>${esc(z.why)}</td><td class="n ${cls(z.ret)}">${pct(z.ret, 2)}</td><td class="n">${z.bars}</td></tr>`).join("") || `<tr><td colspan="8" class="s-mu">No trades yet.</td></tr>`}</tbody></table></div>
-    <div class="prose sm"><p>How this was tested: I searched 17,500 weight and setting combinations on up to 8,000 bars per timeframe for all four markets, tuning on the oldest half, choosing on the next quarter and checking on the newest quarter. The best-fitting weights looked strong on the bars they were tuned on and then lost money on the newest bars in every timeframe group, so they're not used. The weights above were set by judgment instead and tested once on all the bars. A stop is checked inside each bar; if a bar could have hit both the stop and the exit, the stop is assumed first.</p></div>`;
+  m += `<h3 class="sub">Trades on ${tfLabel(anTf)} bars, newest first</h3><div class="tw"><table class="ov"><thead><tr><th>SIDE</th><th>ENTRY</th><th>PRICE</th><th>EXIT</th><th>PRICE</th><th>WHY</th><th>RESULT</th></tr></thead><tbody>${tr.map(z => z.open
+      ? `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td colspan="2" class="s-mu">open, stop ${anPx(z.stop)}</td><td></td><td class="n ${cls(z.side * (I.c[I.N - 1] / z.px - 1))}">${pct(z.side * (I.c[I.N - 1] / z.px - 1) * 100, 2)}</td></tr>`
+      : `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td>${tWhen(z.tx, anTf)}</td><td class="n">${anPx(z.xpx)}</td><td>${esc(z.why)}</td><td class="n ${cls(z.ret)}">${pct(z.ret, 2)}</td></tr>`).join("") || `<tr><td colspan="7" class="s-mu">No trades yet.</td></tr>`}</tbody></table></div>
+    <p class="note">How this was tested: I searched 17,500 weight and setting combinations on up to 8,000 bars per timeframe for all four markets. The best-fitting weights lost money on newer bars they weren't tuned on, so the weights above were set by judgment and tested once on all the bars. A stop is checked inside each bar, and assumed to hit first if a bar could have hit both.</p>`;
+  h += `<details class="more"${trMore ? " open" : ""}><summary>Rules, results on every timeframe and the trade list</summary>${m}</details>`;
   body.innerHTML = h;
-  ["cv-tr", "cv-trs"].forEach(id => { const cv = $(id); if (!cv) return;
-    const mv = e => { chHov(cv, e); drawTr(); };
+  const dt = body.querySelector("details.more"); if (dt) dt.addEventListener("toggle", () => { trMore = dt.open; });
+  const cv = $("cv-tr");
+  if (cv){ const mv = e => { chHov(cv, e); drawTr(); };
     cv.addEventListener("pointermove", mv); cv.addEventListener("pointerdown", mv);
-    cv.addEventListener("pointerleave", () => { CH.hover = CH.hp = CH.hy = null; drawTr(); }); });
+    cv.addEventListener("pointerleave", () => { CH.hover = CH.hp = CH.hy = null; drawTr(); }); }
   drawTr();
 }
 function drawTr(){
