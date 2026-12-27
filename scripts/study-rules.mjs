@@ -51,6 +51,9 @@ for (const nm of show){ const r = rows.find(z => z.name === nm); if (!r) continu
   console.log(`\n== ${nm} per series (in | out): trades win% avg% total% pf maxDD%`);
   for (const side of [1, -1]){ const all = SER.flatMap(x => lib.runRules(x.I, grid.find(g => g.name === nm).P).trades.filter(t => t.side === side && t.i >= x.cut)); const st = lib.ruleStats(all);
     console.log(side > 0 ? "  longs (out)" : "  shorts (out)", st.n ? `${st.n} trades, win ${st.win.toFixed(0)}%, avg ${f(st.avg, 3)}%` : "none"); }
+  const g0 = grid.find(g => g.name === nm).P;
+  for (const tf of TFS){ const xs = SER.filter(x => x.tf === tf); const all = xs.flatMap(x => lib.runRules(x.I, g0).trades); const st = lib.ruleStats(all), so = lib.ruleStats(xs.flatMap(x => lib.runRules(x.I, g0).trades.filter(t => t.i >= x.cut)));
+    console.log(`  ${tf.padEnd(4)} all bars: ${st.n ? `${st.n} trades, win ${st.win.toFixed(0)}%, avg ${f(st.avg, 3)}%, avg win ${f(st.avgW, 2)} / loss ${f(st.avgL, 2)}, bars held ${st.bars.toFixed(0)}` : "none"} | later 40%: ${so.n ? `${so.n} trades, avg ${f(so.avg, 3)}%` : "none"}`); }
   for (const [k, v] of Object.entries(r.per)) console.log(k.padEnd(14), [v.in, v.out].map(z => z.n ? `${String(z.n).padStart(3)} ${z.win.toFixed(0).padStart(3)}% ${f(z.avg, 2).padStart(6)} ${f(z.total, 1).padStart(7)} ${z.pf.toFixed(2).padStart(5)} ${z.dd.toFixed(1).padStart(5)}` : "  0 trades".padEnd(40)).join(" | "));
 }
 // buy and hold for reference

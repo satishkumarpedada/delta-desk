@@ -12,5 +12,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: node scripts/study-rules.mjs
+      - run: SHOW="cross T50 ema200 fade0+2atr|cross T30 ema200 fade0+2atr|cross T50 ema200 trail2.5|cross T50 htf30 fade0+trail3" node scripts/study-rules.mjs | sed -n "/^== /,\$p"
       - run: TFS=1m,3m,30m,2h,6h node scripts/study-rules.mjs | head -40
