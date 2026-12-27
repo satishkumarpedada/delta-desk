@@ -13,4 +13,4 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node scripts/study-rules.mjs
-      - run: TFS=1m,3m,30m,2h,6h node scripts/study-rules.mjs | head -25
+      - run: TFS=1m,3m,30m,2h,6h node scripts/study-rules.mjs | head -40

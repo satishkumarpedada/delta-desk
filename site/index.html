@@ -1319,8 +1319,12 @@ function readAt(I, i = I.N - 1){
 const RULE_COST = 0.0007;
 function runRules(I, P, from = 0){
   const N = I.N, out = [];
-  const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx));
-  const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx));
+  const H = I.hdir || [];
+  const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
+  const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
+  // entry triggers: "cross" = Direction crosses +T (long) or -T (short); "rev" = Direction turns back from beyond +T or -T (counter-trend)
+  const upT = (d, dp) => P.mode === "rev" ? d > -P.T && dp <= -P.T : d >= P.T && dp < P.T;
+  const dnT = (d, dp) => P.mode === "rev" ? d < P.T && dp >= P.T : d <= -P.T && dp > -P.T;
   let pos = null, want = 0, wantAt = -1;
   const close = (j, px, why) => {
     const g = pos.side * (px / pos.px - 1) - 2 * RULE_COST;
@@ -1352,13 +1356,24 @@ function runRules(I, P, from = 0){
         if (s > 0 ? ts > pos.stop : ts < pos.stop){ pos.stop = ts; pos.trailOn = true; }
       }
       if (nn(d) && P.exitAt !== null && P.exitAt !== undefined && (s > 0 ? d <= P.exitAt : d >= -P.exitAt)) pos.pend = "Direction faded";
-      if (nn(d) && nn(dp) && (s > 0 ? (d <= -P.T && dp > -P.T && okS(i)) : (d >= P.T && dp < P.T && okL(i)))){ pos.pend = "opposite signal"; want = -s; wantAt = i; }
+      if (nn(d) && nn(dp) && (s > 0 ? (dnT(d, dp) && okS(i)) : (upT(d, dp) && okL(i)))){ pos.pend = "opposite signal"; want = -s; wantAt = i; }
     } else if (nn(d) && nn(dp) && nn(I.atr[i])){
-      if (d >= P.T && dp < P.T && okL(i)){ want = 1; wantAt = i; }
-      else if (d <= -P.T && dp > -P.T && okS(i)){ want = -1; wantAt = i; }
+      if (upT(d, dp) && okL(i)){ want = 1; wantAt = i; }
+      else if (dnT(d, dp) && okS(i)){ want = -1; wantAt = i; }
     }
   }
   return {trades: out, open: pos, want: want ? {side: want, at: wantAt} : null};
+}
+// Higher-timeframe Direction lined up with each bar, using only higher-timeframe bars that had closed by then.
+const HTF = {"1m": "15m", "3m": "30m", "5m": "1h", "15m": "4h", "30m": "4h", "1h": "4h", "2h": "1d", "4h": "1d", "6h": "1d", "1d": "1w", "1w": null};
+function attachHtf(I, J){
+  I.hdir = new Array(I.N).fill(null); if (!J) return I;
+  const sl = TFSEC[I.tf], sh = TFSEC[J.tf]; let j = -1;
+  for (let i = 0; i < I.N; i++){
+    while (j + 1 < J.N && J.t[j + 1] + sh <= I.t[i] + sl) j++;
+    if (j >= 0) I.hdir[i] = J.dir[j];
+  }
+  return I;
 }
 function ruleStats(tr){
   const n = tr.length; if (!n) return {n: 0};
