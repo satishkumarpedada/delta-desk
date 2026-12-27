@@ -1103,17 +1103,6 @@ function needAux(k, s, tf){
   })();
   return r.p;
 }
-// Lines the funding and OI history up with the price bars, carrying the last known value forward.
-function alignAux(I, bars, f){
-  const out = new Array(I.N).fill(null); if (!bars.length) return out;
-  const sec = TFSEC[I.tf] || 3600, keep = Math.max(3 * sec, 9 * 3600);
-  let j = 0, cur = null;
-  for (let i = 0; i < I.N; i++){
-    while (j < bars.length && bars[j].t <= I.t[i]){ cur = bars[j]; j++; }
-    if (cur && I.t[i] - cur.t <= keep) out[i] = f(cur, i);
-  }
-  return out;
-}
 // The bar still forming is moved by the live ticker, so readings follow the price between candle refreshes.
 function liveBars(s, tf){
   const b = barRec(s, tf).bars; if (!b.length) return b;
@@ -1322,9 +1311,10 @@ function readAt(I, i = I.N - 1){
 const RULE_COST = 0.0007;
 function runRules(I, P, from = 0){
   const N = I.N, out = [];
-  const H = I.hdir || [];
-  const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
-  const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
+  const H = I.hdir || [], D = P.sig || I.dir;
+  const atrOk = i => !P.minAtr || (nn(I.atr[i]) && I.atr[i] / I.c[i] * 100 >= P.minAtr); // skip bars whose normal swing is too small to cover costs
+  const okL = i => atrOk(i) && (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
+  const okS = i => atrOk(i) && (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
   // entry triggers: "cross" = Direction crosses +T (long) or -T (short); "rev" = Direction turns back from beyond +T or -T (counter-trend)
   const upT = (d, dp) => P.mode === "rev" ? d > -P.T && dp <= -P.T : d >= P.T && dp < P.T;
   const dnT = (d, dp) => P.mode === "rev" ? d < P.T && dp >= P.T : d <= -P.T && dp > -P.T;
@@ -1350,7 +1340,7 @@ function runRules(I, P, from = 0){
       else if (pos.tgt !== null && (s > 0 ? I.h[i] >= pos.tgt : I.l[i] <= pos.tgt)) close(i, s > 0 ? Math.max(I.o[i], pos.tgt) : Math.min(I.o[i], pos.tgt), "target");
     }
     // 3. at the close: trail the stop, check for a faded Direction, look for a new entry
-    const d = I.dir[i], dp = I.dir[i - 1];
+    const d = D[i], dp = D[i - 1];
     if (pos){
       const s = pos.side;
       if (P.trail && nn(I.atr[i])){
@@ -1386,6 +1376,63 @@ function ruleStats(tr){
   return {n, win: w.length / n * 100, avg: tr.reduce((a, x) => a + x.ret, 0) / n, total: (eq - 1) * 100, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : 0),
     dd: dd * 100, bars: tr.reduce((a, x) => a + x.bars, 0) / n, avgW: w.length ? gw / w.length : 0, avgL: l.length ? -gl / l.length : 0};
 }
+// Lines the funding and OI history up with the price bars, carrying the last known value forward.
+function alignAux(I, bars, f){
+  const out = new Array(I.N).fill(null); if (!bars.length) return out;
+  const sec = TFSEC[I.tf] || 3600, keep = Math.max(3 * sec, 9 * 3600);
+  let j = 0, cur = null;
+  for (let i = 0; i < I.N; i++){
+    while (j < bars.length && bars[j].t <= I.t[i]){ cur = bars[j]; j++; }
+    if (cur && I.t[i] - cur.t <= keep) out[i] = f(cur, i);
+  }
+  return out;
+}
+// ---------- weighted model ----------
+// Each chart becomes one reading from −1 (bearish) to +1 (bullish); the model adds them with weights
+// and scales the sum to −100..+100. Weights and trade settings come from scripts/optimize-model.mjs.
+const PARTS = [
+  ["trend", "EMA 20/50/200 stack"], ["vwap", "price against VWAP"], ["boll", "Bollinger %B"], ["dmi", "ADX and DMI"],
+  ["rsi", "RSI 14"], ["macd", "MACD histogram"], ["vol", "volume behind the bar"], ["obv", "OBV 20-bar slope"],
+  ["st", "Supertrend"], ["don", "place in 20-bar range"], ["fund", "funding (crowding)"], ["oi", "open interest with price"], ["htf", "higher-timeframe Direction"]
+];
+function modelParts(I){
+  if (I._parts) return I._parts;
+  const N = I.N, P = {}, z = () => new Array(N).fill(null);
+  PARTS.forEach(([k]) => P[k] = z());
+  const atrP = i => nn(I.atr[i]) && I.c[i] ? I.atr[i] : null;
+  for (let i = 1; i < N; i++){
+    const c = I.c[i], a = atrP(i);
+    if (nn(I.e20[i]) && nn(I.e50[i])) P.trend[i] = ((c > I.e20[i] ? 1 : -1) + (I.e20[i] > I.e50[i] ? 1 : -1) + (nn(I.e200[i]) ? (I.e50[i] > I.e200[i] ? 1 : -1) + (c > I.e200[i] ? 1 : -1) : 0)) / (nn(I.e200[i]) ? 4 : 2);
+    P.vwap[i] = nn(I.vwap[i]) && a ? clamp((c - I.vwap[i]) / (2 * a), -1, 1) : 0;
+    if (nn(I.pb[i])) P.boll[i] = clamp((I.pb[i] - 50) / 50, -1.5, 1.5) / 1.5;
+    if (nn(I.adx[i]) && nn(I.pdi[i]) && nn(I.mdi[i]) && I.pdi[i] + I.mdi[i] > 0) P.dmi[i] = (I.pdi[i] - I.mdi[i]) / (I.pdi[i] + I.mdi[i]) * clamp(I.adx[i] / 25, 0, 1);
+    if (nn(I.rsi[i])) P.rsi[i] = clamp((I.rsi[i] - 50) / 20, -1, 1);
+    if (nn(I.mhist[i]) && nn(I.mhist[i - 1]) && a) P.macd[i] = clamp(I.mhist[i] / a * 2, -1, 1) * 0.6 + (I.mhist[i] > I.mhist[i - 1] ? 0.4 : -0.4);
+    if (I.hasVol && nn(I.vavg[i]) && I.vavg[i] > 0 && a) P.vol[i] = clamp((I.c[i] - I.o[i]) / a, -1, 1) * clamp(I.v[i] / I.vavg[i] / 2, 0, 1); else P.vol[i] = 0;
+    if (I.hasVol && i >= 20 && nn(I.obv[i]) && nn(I.obv[i - 20]) && nn(I.vavg[i]) && I.vavg[i] > 0) P.obv[i] = clamp((I.obv[i] - I.obv[i - 20]) / (I.vavg[i] * 10), -1, 1); else P.obv[i] = 0;
+    if (nn(I.stDir[i])) P.st[i] = I.stDir[i];
+    if (nn(I.dPos[i])) P.don[i] = clamp((I.dPos[i] - 50) / 50, -1, 1);
+    // funding: positive funding means longs pay, so longs are crowded; 0.01% per interval counts as fully crowded
+    P.fund[i] = I.fund && nn(I.fund[i]) ? clamp(-I.fund[i] / 0.01, -1, 1) : 0;
+    // OI with price: rising OI behind a move confirms it; falling OI means positions are closing
+    P.oi[i] = I.oiUsd && i >= 20 && nn(I.oiUsd[i]) && nn(I.oiUsd[i - 20]) && I.oiUsd[i - 20] > 0
+      ? Math.sign(c - I.c[i - 20]) * clamp((I.oiUsd[i] / I.oiUsd[i - 20] - 1) / 0.05, -1, 1) : 0;
+    P.htf[i] = I.hdir && nn(I.hdir[i]) ? I.hdir[i] / 100 : 0;
+  }
+  return I._parts = P;
+}
+function modelScore(I, W){
+  const P = modelParts(I), out = new Array(I.N).fill(null);
+  const ks = PARTS.map(x => x[0]).filter(k => W[k]), sw = ks.reduce((a, k) => a + Math.abs(W[k]), 0);
+  if (!sw) return out;
+  for (let i = 0; i < I.N; i++){
+    let s = 0, ok = true;
+    for (const k of ks){ const v = P[k][i]; if (!nn(v)){ ok = false; break; } s += W[k] * v; }
+    if (ok) out[i] = Math.round(s / sw * 100);
+  }
+  return out;
+}
+// ---------- end of weighted model ----------
 // ---------- end of entry and exit rules ----------
 
 // ---------- shared UI ----------
@@ -1924,71 +1971,96 @@ function drawFib(){
 // ---------- Entries: long and short trades from the Direction score ----------
 // Rule set chosen from a test of about 100 variants on Delta's own candles (5m to 1d, all four markets),
 // tuned on the first 60% of bars and checked on the last 40%. See the rules box on the tab for the plain version.
-const RULE = {mode: "cross", T: 50, ema200: true, adx: 0, htf: 0, stop: 2, tgt: 0, trail: 0, exitAt: 0};
+const RULE = {mode: "cross", T: 50, ema200: true, adx: 0, htf: 0, stop: 2, tgt: 0, trail: 0, exitAt: 0, minAtr: 0.25};
+// The weighted model: weights set by trader judgment and not fitted, because fitted weights failed on unseen bars.
+const MODEL = {W: {trend: 0.20, htf: 0.15, dmi: 0.10, macd: 0.10, vwap: 0.10, oi: 0.10, st: 0.05, don: 0.05, vol: 0.05, obv: 0.05, fund: 0.05, rsi: 0, boll: 0},
+  mode: "cross", T: 40, adx: 20, ema200: false, htf: 0, stop: 2, trail: 2.5, tgt: 0, exitAt: 0, minAtr: 0.25};
 const MAIN_TF = ["5m", "15m", "1h", "4h", "1d"];
-function trOf(s, tf){
+let trModel = load("an.trm", "wm");
+function wmSig(I, s, tf){
+  const J = HTF[tf] ? series(s, HTF[tf]) : null;
+  if (I._hj !== J || !I.hdir){ attachHtf(I, J); I._hj = J; I._parts = null; I._ms = null; }
+  return I._ms || (I._ms = modelScore(I, MODEL.W));
+}
+function trOf(s, tf, m = trModel){
   const I = series(s, tf); if (!I) return null;
-  const R = runRules(I, RULE), st = ruleStats(R.trades);
+  const cfg = m === "wm" ? Object.assign({}, MODEL, {sig: wmSig(I, s, tf)}) : RULE;
+  const R = runRules(I, cfg), st = ruleStats(R.trades);
   const forming = I.t[I.N - 1] + TFSEC[tf] > Date.now() / 1000;
-  let k = 0; while (k < I.N && !nn(I.dir[k])) k++;
+  const D = cfg.sig || I.dir; let k = 0; while (k < I.N && !nn(D[k])) k++;
   const bh = k + 1 < I.N ? (I.c[I.N - 1] / I.o[k + 1] - 1) * 100 : null;
-  return {I, R, st, forming, bh, side: R.trades.reduce((a, x) => (a[x.side > 0 ? "L" : "S"].push(x), a), {L: [], S: []})};
+  return {I, R, st, forming, bh, m, sig: D, cfg, side: R.trades.reduce((a, x) => (a[x.side > 0 ? "L" : "S"].push(x), a), {L: [], S: []})};
 }
 function trNow(x){
-  const I = x.I, i = I.N - 1, d = I.dir[i], p = x.R.open, c = I.c[i];
+  const I = x.I, i = I.N - 1, d = x.sig[i], p = x.R.open, c = I.c[i], T = x.cfg.T, nm = x.m === "wm" ? "Score" : "Direction";
   if (p){
     const pnl = p.side * (c / p.px - 1) * 100;
     return {cls: p.side > 0 ? "s-up" : "s-dn", txt: `${p.side > 0 ? "LONG" : "SHORT"} since ${tWhen(I.t[p.i], I.tf)} at ${anPx(p.px)} · now ${pct(pnl, 2)}${p.pend && x.forming ? " · exit signal forming" : p.pend ? " · exit at next open" : ""}`,
       stop: `${anPx(p.stop)}${p.trailOn ? " (trailing)" : ""}`};
   }
   if (x.R.want){ const w = x.R.want.side;
-    return {cls: "s-hi", txt: `${w > 0 ? "Long" : "Short"} signal ${x.forming ? "forming: counts if this bar closes with Direction " + (w > 0 ? "at +50 or above" : "at −50 or below") : "on the last close: enters at the next open"}`,
-      stop: `about ${anPx(c - w * RULE.stop * I.atr[i])}`}; }
-  const e = I.e200[i], side = nn(e) ? (c > e ? "longs only (price above EMA 200)" : "shorts only (price below EMA 200)") : "EMA 200 not ready";
-  return {cls: "s-mu", txt: `No trade · Direction ${nn(d) ? (d > 0 ? "+" : "") + d : "—"} · ${side}`, stop: "—"};
+    return {cls: "s-hi", txt: `${w > 0 ? "Long" : "Short"} signal ${x.forming ? `forming: counts if this bar closes with ${nm} ${w > 0 ? "at +" + T + " or above" : "at −" + T + " or below"}` : "on the last close: enters at the next open"}`,
+      stop: `about ${anPx(c - w * x.cfg.stop * I.atr[i])}`}; }
+  const why = [];
+  if (x.cfg.minAtr && nn(I.atr[i]) && I.atr[i] / c * 100 < x.cfg.minAtr) why.push(`swings too small for costs (ATR ${fmt(I.atr[i] / c * 100, 2)}%)`);
+  if (x.cfg.adx && nn(I.adx[i]) && I.adx[i] < x.cfg.adx) why.push(`no trend yet (ADX ${fmt(I.adx[i], 0)})`);
+  if (x.cfg.ema200){ const e = I.e200[i]; why.push(nn(e) ? (c > e ? "longs only (above EMA 200)" : "shorts only (below EMA 200)") : "EMA 200 not ready"); }
+  return {cls: "s-mu", txt: `No trade · ${nm} ${nn(d) ? (d > 0 ? "+" : "") + d : "—"}${why.length ? " · " + why.join(" · ") : ""}`, stop: "—"};
 }
 function rTrades(){
-  TFKEYS.forEach(k => needBars(sel, k));
-  const body = $("anb-trades");
-  let h = `<div class="sumbox"><div class="a">Entry and exit rules from the Direction score, tested on ${esc(sel)}'s own Delta candles</div>
-    <div class="b">Long: Direction closes at <b>+50 or above</b> after being below it, with price above EMA 200. Short: Direction closes at <b>−50 or below</b> after being above it, with price below EMA 200.
-    Enter at the next bar's open. Stop: <b>2 × ATR(14)</b> from the entry. Exit: Direction closes back at 0 or worse (below 0 for a long, above 0 for a short), filled at the next open, or the opposite signal, or the stop.
-    Results include 0.05% fees and 0.02% slippage each way, and leave out funding and leverage.</div></div>
-    <div class="note">These are past results on up to 1000 bars, not a forecast. In my test the rules lost money on 5 and 15 minute bars once costs were counted, were roughly flat on 1 hour, and made money on 4 hour and 1 day bars, mostly from shorts during the recent fall. A different market phase can give very different results.</div>`;
+  TFKEYS.forEach(k => { needBars(sel, k); needAux("FUNDING", sel, k); needAux("OI", sel, k); });
+  const body = $("anb-trades"), wm = trModel === "wm", other = wm ? "dir" : "wm";
+  let h = `<div class="tfrow">${[["wm", "Weighted model"], ["dir", "Direction only"]].map(([k, n]) => `<button type="button" data-trm="${k}" class="${trModel === k ? "on" : ""}">${n}</button>`).join("")}</div>`;
+  h += wm ? `<div class="sumbox"><div class="a">Weighted model: 11 charts scored from −1 to +1, added with fixed weights into one score from −100 to +100</div>
+    <div class="b">Long when the score closes at <b>+40 or above</b> after being below it; short at <b>−40 or below</b>. Only when ADX is 20 or more (a trend is there) and ATR is at least 0.25% of price (the swing can cover costs).
+    Enter at the next bar's open. Stop <b>2 × ATR</b>, then trailed <b>2.5 × ATR</b> behind the best price. Exit when the score closes back past 0, or the opposite signal, or the stop.
+    Results include 0.05% fees and 0.02% slippage each way, and leave out funding and leverage.</div></div>`
+    : `<div class="sumbox"><div class="a">Direction only: the Direction score from the Charts tab</div>
+    <div class="b">Long when Direction closes at <b>+50 or above</b> after being below it, with price above EMA 200; short at <b>−50 or below</b>, with price below EMA 200. Only when ATR is at least 0.25% of price.
+    Enter at the next bar's open. Stop <b>2 × ATR</b>. Exit when Direction closes back past 0, or the opposite signal, or the stop. Same costs as the weighted model.</div></div>`;
+  h += `<div class="note">Past results, not a forecast. In my test on up to 8,000 Delta bars per timeframe, neither model made money on 1 hour bars, and on 5 and 15 minute bars most moves were too small to cover costs.
+    On 4 hour and 1 day bars both made money in most markets; the weighted model did best on the gold tokens and worst on Bitcoin 4 hour.</div>`;
   const row = k => {
-    const x = trOf(sel, k);
-    if (!x) return `<tr><td class="m">${k}</td><td colspan="8" class="s-mu">${barRec(sel, k).err ? "couldn't load" : "loading…"}</td></tr>`;
-    const n = trNow(x), st = x.st;
+    const x = trOf(sel, k), y = trOf(sel, k, other);
+    if (!x) return `<tr><td class="m">${k}</td><td colspan="9" class="s-mu">${barRec(sel, k).err ? "couldn't load" : "loading…"}</td></tr>`;
+    const n = trNow(x), st = x.st, so = y ? y.st : {n: 0};
     return `<tr class="${k === anTf ? "sel" : ""}${MAIN_TF.includes(k) ? " main" : ""}"><td class="m"><button type="button" class="lnk" data-an-tf="${k}">${k}</button></td>
       <td class="${n.cls}">${n.txt}</td><td class="n">${n.stop}</td><td class="n">${st.n || 0}</td><td class="n">${st.n ? fmt(st.win, 0) + "%" : "—"}</td>
       <td class="n ${st.n ? cls(st.avg) : ""}">${st.n ? pct(st.avg, 2) : "—"}</td><td class="n ${st.n ? cls(st.total) : ""}">${st.n ? pct(st.total, 1) : "—"}</td>
-      <td class="n">${st.n ? "−" + fmt(st.dd, 1) + "%" : "—"}</td><td class="n ${cls(x.bh)}">${pct(x.bh, 1)}</td></tr>`;
+      <td class="n">${st.n ? "−" + fmt(st.dd, 1) + "%" : "—"}</td><td class="n ${so.n ? cls(so.total) : ""}">${so.n ? pct(so.total, 1) : "no trades"}</td><td class="n ${cls(x.bh)}">${pct(x.bh, 1)}</td></tr>`;
   };
-  const head = `<thead><tr><th>TF</th><th>NOW</th><th>STOP</th><th>TRADES</th><th>WON</th><th>AVG / TRADE</th><th>TOTAL</th><th>WORST DRAWDOWN</th><th>BUY & HOLD</th></tr></thead>`;
+  const head = `<thead><tr><th>TF</th><th>NOW</th><th>STOP</th><th>TRADES</th><th>WON</th><th>AVG / TRADE</th><th>TOTAL</th><th>WORST DRAWDOWN</th><th>${wm ? "DIRECTION ONLY" : "WEIGHTED MODEL"}</th><th>BUY & HOLD</th></tr></thead>`;
   h += `<h3 class="sub">Main timeframes</h3><div class="tw"><table class="ov trd">${head}<tbody>${MAIN_TF.map(row).join("")}</tbody></table></div>
     <h3 class="sub">Other timeframes</h3><div class="tw"><table class="ov trd">${head}<tbody>${TFKEYS.filter(k => !MAIN_TF.includes(k)).map(row).join("")}</tbody></table></div>`;
   h += tfRow(anTf);
   const x = trOf(sel, anTf);
   if (!x){ body.innerHTML = h + waitMsg(barRec(sel, anTf)); return; }
-  const st = x.st, L = ruleStats(x.side.L), S = ruleStats(x.side.S), I = x.I;
+  const st = x.st, Ls = ruleStats(x.side.L), Ss = ruleStats(x.side.S), I = x.I;
   const sd = (z, nm) => z.n ? `${nm}: ${z.n} trades, ${fmt(z.win, 0)}% won, average ${pct(z.avg, 2)}` : `${nm}: none`;
-  h += `<div class="sumbox"><div class="a">${tfLabel(anTf)} bars: ${st.n ? `${st.n} trades since ${tWhen(I.t[x.R.trades[0].i], anTf)}, total ${pct(st.total, 1)} after costs` : "no finished trades yet in the saved history"}</div>
-    <div class="b">${st.n ? `Average winner ${pct(st.avgW, 2)}, average loser ${pct(st.avgL, 2)}, held ${fmt(st.bars, 0)} bars on average. ${sd(L, "Longs")}. ${sd(S, "Shorts")}. Buy and hold over the same bars: ${pct(x.bh, 1)}.` : "The rules need Direction to cross ±50 on the right side of EMA 200, which hasn't happened in these bars."}</div></div>
-    <div class="cpanel"><div class="ch">PRICE WITH ENTRIES AND EXITS · last 250 bars<b id="chh-tr"></b></div><canvas id="cv-tr" data-cv="tr"></canvas></div>
-    <div class="legend"><span><i style="background:#22c55e"></i>▲ long entry</span><span><i style="background:#f43f5e"></i>▼ short entry</span><span><i style="background:#f8fafc"></i>● exit</span><span><i style="background:#facc15"></i>EMA 200</span></div>`;
+  h += `<div class="sumbox"><div class="a">${tfLabel(anTf)} bars: ${st.n ? `${st.n} trades since ${tWhen(I.t[x.R.trades[0].i], anTf)}, total ${pct(st.total, 1)} after costs` : "no finished trades in the saved history"}</div>
+    <div class="b">${st.n ? `Average winner ${pct(st.avgW, 2)}, average loser ${pct(st.avgL, 2)}, held ${fmt(st.bars, 0)} bars on average. ${sd(Ls, "Longs")}. ${sd(Ss, "Shorts")}. Buy and hold over the same bars: ${pct(x.bh, 1)}.` : "The entry conditions haven't all lined up in these bars, often because the swings are too small to cover costs."}</div></div>
+    <div class="cpanel"><div class="ch">ENTRIES AND EXITS ONLY · last 250 bars<b id="chh-tr"></b></div><canvas id="cv-tr" data-cv="tr"></canvas></div>
+    <div class="cpanel"><div class="ch">${wm ? "WEIGHTED SCORE · ±40 opens a trade, 0 closes it" : "DIRECTION · ±50 opens a trade, 0 closes it"}<b id="chh-trs"></b></div><canvas id="cv-trs" data-cv="trs"></canvas></div>
+    <div class="legend"><span><i style="background:#22c55e"></i>▲ long entry</span><span><i style="background:#f43f5e"></i>▼ short entry</span><span><i style="background:#f8fafc"></i>● exit</span><span><i style="background:rgba(74,222,128,.9)"></i>winning trade</span><span><i style="background:rgba(251,113,133,.9)"></i>losing trade</span></div>`;
+  if (wm){
+    const P = modelParts(I), i = I.N - 1, sw = Object.values(MODEL.W).reduce((a, v) => a + Math.abs(v), 0);
+    h += `<h3 class="sub">How the score is built, now on ${tfLabel(anTf)} bars</h3><div class="tw"><table class="ov"><thead><tr><th>CHART</th><th>WEIGHT</th><th>READING NOW</th><th>ADDS TO SCORE</th></tr></thead><tbody>${PARTS.filter(([k]) => MODEL.W[k]).map(([k, n]) => {
+      const v = P[k][i], c = nn(v) ? MODEL.W[k] * v / sw * 100 : null;
+      return `<tr><td>${esc(n)}</td><td class="n">${fmt(MODEL.W[k] / sw * 100, 0)}%</td><td class="n ${cls(v)}">${nn(v) ? (v > 0 ? "+" : "") + fmt(v, 2) : "—"}</td><td class="n ${cls(c)}">${nn(c) ? (c > 0 ? "+" : "") + fmt(c, 0) : "—"}</td></tr>`; }).join("")}
+      <tr class="sel"><td><b>Score</b></td><td class="n">100%</td><td></td><td class="n ${cls(x.sig[i])}"><b>${nn(x.sig[i]) ? (x.sig[i] > 0 ? "+" : "") + x.sig[i] : "—"}</b></td></tr></tbody></table></div>
+      <div class="prose sm"><p>Each reading runs from −1 (bearish) to +1 (bullish). Trend is the EMA 20/50/200 stack; higher timeframe is the Direction score one step up (5m reads 1h, 1h reads 4h, 4h reads 1 day). Funding counts against the crowded side: when longs pay a lot, longs are crowded. Open interest counts with the move when it rises behind it. RSI and Bollinger carry no weight because neither helped in either direction.</p></div>`;
+  }
   const tr = x.R.trades.slice(-30).reverse();
   if (x.R.open) tr.unshift(Object.assign({}, x.R.open, {open: true, t: I.t[x.R.open.i]}));
   h += `<h3 class="sub">Trades, newest first</h3><div class="tw"><table class="ov"><thead><tr><th>SIDE</th><th>ENTRY</th><th>ENTRY PRICE</th><th>EXIT</th><th>EXIT PRICE</th><th>WHY</th><th>RESULT</th><th>BARS</th></tr></thead><tbody>${tr.map(z => z.open
       ? `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td colspan="2" class="s-mu">still open, stop ${anPx(z.stop)}</td><td></td><td class="n ${cls(z.side * (I.c[I.N - 1] / z.px - 1))}">${pct(z.side * (I.c[I.N - 1] / z.px - 1) * 100, 2)}</td><td class="n">${I.N - z.i}</td></tr>`
       : `<tr><td class="${z.side > 0 ? "s-up" : "s-dn"}">${z.side > 0 ? "LONG" : "SHORT"}</td><td>${tWhen(z.t, anTf)}</td><td class="n">${anPx(z.px)}</td><td>${tWhen(z.tx, anTf)}</td><td class="n">${anPx(z.xpx)}</td><td>${esc(z.why)}</td><td class="n ${cls(z.ret)}">${pct(z.ret, 2)}</td><td class="n">${z.bars}</td></tr>`).join("") || `<tr><td colspan="8" class="s-mu">No trades yet.</td></tr>`}</tbody></table></div>
-    <div class="prose sm"><p>How the rules were chosen: I tested about 100 variants (entry levels 30 to 75, with and without an EMA 200 or higher-timeframe filter, fixed targets, trailing stops and Direction-based exits) on 5m, 15m, 1h, 4h and 1d bars for all four markets. Each variant was tuned on the first 60% of the bars and checked on the last 40%. No variant made money on most market and timeframe pairs. This one kept a positive average on both parts, which is why it's shown, but the gain comes from the higher timeframes. A stop is checked inside each bar; if a bar could have hit both the stop and the exit, the stop is assumed first.</p></div>`;
+    <div class="prose sm"><p>How this was tested: I searched 17,500 weight and setting combinations on up to 8,000 bars per timeframe for all four markets, tuning on the oldest half, choosing on the next quarter and checking on the newest quarter. The best-fitting weights looked strong on the bars they were tuned on and then lost money on the newest bars in every timeframe group, so they're not used. The weights above were set by judgment instead and tested once on all the bars. A stop is checked inside each bar; if a bar could have hit both the stop and the exit, the stop is assumed first.</p></div>`;
   body.innerHTML = h;
-  const cv = $("cv-tr");
-  if (cv){
+  ["cv-tr", "cv-trs"].forEach(id => { const cv = $(id); if (!cv) return;
     const mv = e => { chHov(cv, e); drawTr(); };
     cv.addEventListener("pointermove", mv); cv.addEventListener("pointerdown", mv);
-    cv.addEventListener("pointerleave", () => { CH.hover = CH.hp = CH.hy = null; drawTr(); });
-  }
+    cv.addEventListener("pointerleave", () => { CH.hover = CH.hp = CH.hy = null; drawTr(); }); });
   drawTr();
 }
 function drawTr(){
@@ -1997,13 +2069,19 @@ function drawTr(){
   const all = x.R.trades.concat(x.R.open ? [Object.assign({}, x.R.open, {j: I.N - 1, xpx: I.c[I.N - 1], ret: x.R.open.side * (I.c[I.N - 1] / x.R.open.px - 1) * 100, live: true})] : []);
   const marks = [], segs = [];
   all.forEach(z => {
-    marks.push({i: z.i, y: z.side > 0 ? I.l[z.i] : I.h[z.i], side: z.side, kind: "in", col: z.side > 0 ? "#22c55e" : "#f43f5e"});
+    marks.push({i: z.i, y: z.px, side: z.side, kind: "in", col: z.side > 0 ? "#22c55e" : "#f43f5e"});
     if (!z.live) marks.push({i: z.j, y: z.xpx, kind: "out", col: "#f8fafc"});
-    segs.push({i: z.i, y: z.px, j: z.j, y2: z.xpx, col: z.ret > 0 ? "rgba(74,222,128,.9)" : "rgba(251,113,133,.9)"});
+    segs.push({i: z.i, y: z.px, j: z.j, y2: z.xpx, col: z.ret > 0 ? "rgba(74,222,128,.95)" : "rgba(251,113,133,.95)"});
   });
-  drawPanel(cv, {id: "tr", h: 330, candles: true, fmtY: v => anPx(v), lines: [{a: I.e200, col: "#facc15", w: 1.4, dot: false}], marks, segs}, I, R);
-  const hi = nn(CH.hover) && CH.hover < I.N ? CH.hover : I.N - 1, hh = $("chh-tr");
-  if (hh) hh.textContent = `close ${anPx(I.c[hi])} · Direction ${nn(I.dir[hi]) ? (I.dir[hi] > 0 ? "+" : "") + I.dir[hi] : "—"} · EMA 200 ${nn(I.e200[hi]) ? anPx(I.e200[hi]) : "—"}${nn(CH.hover) ? " · " + tWhen(I.t[hi], anTf) : ""}`;
+  // entries and exits only: price is a faint guide line, the trades carry the colour
+  drawPanel(cv, {id: "tr", h: 300, fmtY: v => anPx(v), lines: [{a: I.c, col: "rgba(148,163,184,.35)", w: 1, dot: false}], marks, segs}, I, R);
+  const cs = $("cv-trs");
+  if (cs) drawPanel(cs, {id: "trs", h: 140, fill0: x.sig, fixed: [-100, 100], guides: [-x.cfg.T, 0, x.cfg.T],
+    zones: [{from: x.cfg.T, to: 100, col: "rgba(34,197,94,.10)"}, {from: -100, to: -x.cfg.T, col: "rgba(244,63,94,.10)"}]}, I, R);
+  const hi = nn(CH.hover) && CH.hover < I.N ? CH.hover : I.N - 1, hh = $("chh-tr"), hs = $("chh-trs");
+  const at = nn(CH.hover) ? " · " + tWhen(I.t[hi], anTf) : "";
+  if (hh) hh.textContent = `close ${anPx(I.c[hi])}${at}`;
+  if (hs) hs.textContent = `${nn(x.sig[hi]) ? (x.sig[hi] > 0 ? "+" : "") + x.sig[hi] : "—"}${at}`;
 }
 
 // ---------- History ----------
@@ -2316,7 +2394,7 @@ function anTick(){
 }
 setInterval(anTick, 1000);
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-an-sym],[data-an-tf],[data-fib-lb],[data-ch],[data-ov],[data-sig],[data-sig-h],[data-an],[data-askq],[data-ask-news]");
+  const b = e.target.closest("[data-an-sym],[data-an-tf],[data-fib-lb],[data-ch],[data-ov],[data-sig],[data-sig-h],[data-an],[data-askq],[data-ask-news],[data-trm]");
   if (!b) return;
   const d = b.dataset;
   if (d.anSym){ if (d.anSym !== sel){ select(d.anSym); CH.end = null; if (AN_TABS.includes(tab)) renderAn(true); mktBar(); } return; }
@@ -2327,6 +2405,7 @@ document.addEventListener("click", e => {
   if (d.ov){ chShow[d.ov] = !chShow[d.ov]; save("an.ov", chShow); drawCharts(); return; }
   if (d.sig){ sigCfg.sig = d.sig; save("an.sig", sigCfg); renderAn(true); return; }
   if (d.sigH){ sigCfg.h = +d.sigH; save("an.sig", sigCfg); renderAn(true); return; }
+  if (d.trm){ trModel = d.trm; save("an.trm", trModel); renderAn(true); return; }
   if (d.askq){ askSubmit(d.askq); return; }
   if (d.an === "retry"){ TFKEYS.forEach(k => { const r = barRec(sel, k); if (!r.bars.length){ r.at = 0; r.err = null; r.p = null; } }); anDirty = true; renderAn(true); return; }
   if (d.an === "csv"){ downloadCsv(); return; }

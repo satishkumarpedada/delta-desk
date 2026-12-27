@@ -6,7 +6,7 @@ Live market desk for Delta Exchange India perpetuals: BTCUSD, PAXGUSD, XAUTUSD a
 
 Tabs: Board, Overview, Technicals, Fibonacci, Charts, Entries, History, News and Ask. Every chart has crosshairs.
 
-Entries: long and short entry and exit rules built from the Direction score, with their past results on every timeframe. `scripts/study-rules.mjs` reruns the test that chose them (run it with Node; it reads the published candles). Past results are not a forecast.
+Entries: long and short entries and exits from two models, a weighted score across 11 charts and the Direction score alone, with their past results on every timeframe. `scripts/optimize-model.mjs` reruns the weight search and the checks (SRC=delta pulls a longer history from Delta). `scripts/study-rules.mjs` reruns the test that chose them (run it with Node; it reads the published candles). Past results are not a forecast.
 
 News: the scheduled workflow saves recent headlines for each market and for macro themes from Google News RSS (Bing News RSS as a fallback) into `site/data/news_*.json`. No keys are used.
 
