@@ -1,0 +1,15 @@
+name: Study entry and exit rules
+on:
+  push:
+    branches: [study-rules]
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: ITER=4000 node scripts/optimize-model.mjs

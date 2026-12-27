@@ -1103,17 +1103,6 @@ function needAux(k, s, tf){
   })();
   return r.p;
 }
-// Lines the funding and OI history up with the price bars, carrying the last known value forward.
-function alignAux(I, bars, f){
-  const out = new Array(I.N).fill(null); if (!bars.length) return out;
-  const sec = TFSEC[I.tf] || 3600, keep = Math.max(3 * sec, 9 * 3600);
-  let j = 0, cur = null;
-  for (let i = 0; i < I.N; i++){
-    while (j < bars.length && bars[j].t <= I.t[i]){ cur = bars[j]; j++; }
-    if (cur && I.t[i] - cur.t <= keep) out[i] = f(cur, i);
-  }
-  return out;
-}
 // The bar still forming is moved by the live ticker, so readings follow the price between candle refreshes.
 function liveBars(s, tf){
   const b = barRec(s, tf).bars; if (!b.length) return b;
@@ -1322,7 +1311,7 @@ function readAt(I, i = I.N - 1){
 const RULE_COST = 0.0007;
 function runRules(I, P, from = 0){
   const N = I.N, out = [];
-  const H = I.hdir || [];
+  const H = I.hdir || [], D = P.sig || I.dir;
   const okL = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] > I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] >= P.htf));
   const okS = i => (!P.ema200 || (nn(I.e200[i]) && I.c[i] < I.e200[i])) && (!P.adx || (nn(I.adx[i]) && I.adx[i] >= P.adx)) && (!P.htf || (nn(H[i]) && H[i] <= -P.htf));
   // entry triggers: "cross" = Direction crosses +T (long) or -T (short); "rev" = Direction turns back from beyond +T or -T (counter-trend)
@@ -1350,7 +1339,7 @@ function runRules(I, P, from = 0){
       else if (pos.tgt !== null && (s > 0 ? I.h[i] >= pos.tgt : I.l[i] <= pos.tgt)) close(i, s > 0 ? Math.max(I.o[i], pos.tgt) : Math.min(I.o[i], pos.tgt), "target");
     }
     // 3. at the close: trail the stop, check for a faded Direction, look for a new entry
-    const d = I.dir[i], dp = I.dir[i - 1];
+    const d = D[i], dp = D[i - 1];
     if (pos){
       const s = pos.side;
       if (P.trail && nn(I.atr[i])){
@@ -1386,6 +1375,63 @@ function ruleStats(tr){
   return {n, win: w.length / n * 100, avg: tr.reduce((a, x) => a + x.ret, 0) / n, total: (eq - 1) * 100, pf: gl > 0 ? gw / gl : (gw > 0 ? 99 : 0),
     dd: dd * 100, bars: tr.reduce((a, x) => a + x.bars, 0) / n, avgW: w.length ? gw / w.length : 0, avgL: l.length ? -gl / l.length : 0};
 }
+// Lines the funding and OI history up with the price bars, carrying the last known value forward.
+function alignAux(I, bars, f){
+  const out = new Array(I.N).fill(null); if (!bars.length) return out;
+  const sec = TFSEC[I.tf] || 3600, keep = Math.max(3 * sec, 9 * 3600);
+  let j = 0, cur = null;
+  for (let i = 0; i < I.N; i++){
+    while (j < bars.length && bars[j].t <= I.t[i]){ cur = bars[j]; j++; }
+    if (cur && I.t[i] - cur.t <= keep) out[i] = f(cur, i);
+  }
+  return out;
+}
+// ---------- weighted model ----------
+// Each chart becomes one reading from −1 (bearish) to +1 (bullish); the model adds them with weights
+// and scales the sum to −100..+100. Weights and trade settings come from scripts/optimize-model.mjs.
+const PARTS = [
+  ["trend", "EMA 20/50/200 stack"], ["vwap", "price against VWAP"], ["boll", "Bollinger %B"], ["dmi", "ADX and DMI"],
+  ["rsi", "RSI 14"], ["macd", "MACD histogram"], ["vol", "volume behind the bar"], ["obv", "OBV 20-bar slope"],
+  ["st", "Supertrend"], ["don", "place in 20-bar range"], ["fund", "funding (crowding)"], ["oi", "open interest with price"], ["htf", "higher-timeframe Direction"]
+];
+function modelParts(I){
+  if (I._parts) return I._parts;
+  const N = I.N, P = {}, z = () => new Array(N).fill(null);
+  PARTS.forEach(([k]) => P[k] = z());
+  const atrP = i => nn(I.atr[i]) && I.c[i] ? I.atr[i] : null;
+  for (let i = 1; i < N; i++){
+    const c = I.c[i], a = atrP(i);
+    if (nn(I.e20[i]) && nn(I.e50[i])) P.trend[i] = ((c > I.e20[i] ? 1 : -1) + (I.e20[i] > I.e50[i] ? 1 : -1) + (nn(I.e200[i]) ? (I.e50[i] > I.e200[i] ? 1 : -1) + (c > I.e200[i] ? 1 : -1) : 0)) / (nn(I.e200[i]) ? 4 : 2);
+    P.vwap[i] = nn(I.vwap[i]) && a ? clamp((c - I.vwap[i]) / (2 * a), -1, 1) : 0;
+    if (nn(I.pb[i])) P.boll[i] = clamp((I.pb[i] - 50) / 50, -1.5, 1.5) / 1.5;
+    if (nn(I.adx[i]) && nn(I.pdi[i]) && nn(I.mdi[i]) && I.pdi[i] + I.mdi[i] > 0) P.dmi[i] = (I.pdi[i] - I.mdi[i]) / (I.pdi[i] + I.mdi[i]) * clamp(I.adx[i] / 25, 0, 1);
+    if (nn(I.rsi[i])) P.rsi[i] = clamp((I.rsi[i] - 50) / 20, -1, 1);
+    if (nn(I.mhist[i]) && nn(I.mhist[i - 1]) && a) P.macd[i] = clamp(I.mhist[i] / a * 2, -1, 1) * 0.6 + (I.mhist[i] > I.mhist[i - 1] ? 0.4 : -0.4);
+    if (I.hasVol && nn(I.vavg[i]) && I.vavg[i] > 0 && a) P.vol[i] = clamp((I.c[i] - I.o[i]) / a, -1, 1) * clamp(I.v[i] / I.vavg[i] / 2, 0, 1); else P.vol[i] = 0;
+    if (I.hasVol && i >= 20 && nn(I.obv[i]) && nn(I.obv[i - 20]) && nn(I.vavg[i]) && I.vavg[i] > 0) P.obv[i] = clamp((I.obv[i] - I.obv[i - 20]) / (I.vavg[i] * 10), -1, 1); else P.obv[i] = 0;
+    if (nn(I.stDir[i])) P.st[i] = I.stDir[i];
+    if (nn(I.dPos[i])) P.don[i] = clamp((I.dPos[i] - 50) / 50, -1, 1);
+    // funding: positive funding means longs pay, so longs are crowded; 0.01% per interval counts as fully crowded
+    P.fund[i] = I.fund && nn(I.fund[i]) ? clamp(-I.fund[i] / 0.01, -1, 1) : 0;
+    // OI with price: rising OI behind a move confirms it; falling OI means positions are closing
+    P.oi[i] = I.oiUsd && i >= 20 && nn(I.oiUsd[i]) && nn(I.oiUsd[i - 20]) && I.oiUsd[i - 20] > 0
+      ? Math.sign(c - I.c[i - 20]) * clamp((I.oiUsd[i] / I.oiUsd[i - 20] - 1) / 0.05, -1, 1) : 0;
+    P.htf[i] = I.hdir && nn(I.hdir[i]) ? I.hdir[i] / 100 : 0;
+  }
+  return I._parts = P;
+}
+function modelScore(I, W){
+  const P = modelParts(I), out = new Array(I.N).fill(null);
+  const ks = PARTS.map(x => x[0]).filter(k => W[k]), sw = ks.reduce((a, k) => a + Math.abs(W[k]), 0);
+  if (!sw) return out;
+  for (let i = 0; i < I.N; i++){
+    let s = 0, ok = true;
+    for (const k of ks){ const v = P[k][i]; if (!nn(v)){ ok = false; break; } s += W[k] * v; }
+    if (ok) out[i] = Math.round(s / sw * 100);
+  }
+  return out;
+}
+// ---------- end of weighted model ----------
 // ---------- end of entry and exit rules ----------
 
 // ---------- shared UI ----------
