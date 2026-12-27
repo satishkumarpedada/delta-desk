@@ -12,12 +12,29 @@ const GROUPS = { fast: ["5m", "15m"], mid: ["1h"], slow: ["4h", "1d"] };
 const ITER = +(process.env.ITER || 4000);
 const bars = async f => { try { const r = await fetch(BASE + f); if (!r.ok) return []; const j = await r.json();
   return (j.candles || []).map(x => ({t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +(x[5] || 0)})).sort((p, q) => p.t - q.t); } catch { return []; } };
+// With SRC=delta the study pulls a longer history straight from Delta's public API, because 1000 bars
+// (42 days of 1 hour bars) is too little to tell a real edge from luck.
+const API = "https://api.india.delta.exchange", SEC = TFSEC;
+const WANT = { "5m": 8000, "15m": 8000, "30m": 8000, "1h": 8000, "4h": 4000, "1d": 2000, "1w": 400 };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function delta(sym, tf){
+  const sec = SEC[tf], now = Math.floor(Date.now() / 1000), stop = now - sec * (WANT[tf] || 2000); const m = new Map(); let end = now;
+  for (let k = 0; k < 12 && end > stop; k++){
+    let j = null; for (let t = 0; t < 3 && !j; t++){ try { const r = await fetch(`${API}/v2/history/candles?resolution=${tf}&symbol=${sym}&start=${Math.max(stop, end - sec * 1990)}&end=${end}`); if (r.ok) j = await r.json(); else await sleep(1500); } catch { await sleep(1500); } }
+    const got = ((j && j.result) || []).map(c => ({t: +c.time, o: +c.open, h: +c.high, l: +c.low, c: +c.close, v: +(c.volume || 0)})).filter(x => Number.isFinite(x.c));
+    got.forEach(x => m.set(x.t, x));
+    const first = got.length ? Math.min(...got.map(x => x.t)) : end - sec * 1990;
+    end = Math.min(first, end - sec * 1990) - 1; if (!got.length && k > 1) break; await sleep(120);
+  }
+  return [...m.values()].sort((p, q) => p.t - q.t);
+}
 const C = {};
 async function series(s, tf){
   const k = s + tf; if (k in C) return C[k];
-  const b0 = await bars(`${s}_${tf}.json`); if (b0.length < 60) return C[k] = null;
+  const D = process.env.SRC === "delta";
+  const b0 = (D ? await delta(s, tf) : await bars(`${s}_${tf}.json`)).filter(x => x.c > 0); if (b0.length < 60) return C[k] = null;
   const I = L.calc(b0, tf);
-  const fr = await bars(`FUNDING_${s}_${tf}.json`), oi = await bars(`OI_${s}_${tf}.json`);
+  const fr = D ? await delta("FUNDING:" + s, tf) : await bars(`FUNDING_${s}_${tf}.json`), oi = D ? await delta("OI:" + s, tf) : await bars(`OI_${s}_${tf}.json`);
   I.fund = L.alignAux(I, fr, x => x.c); I.oiUsd = L.alignAux(I, oi, (x, i) => x.c * I.c[i]);
   return C[k] = I;
 }

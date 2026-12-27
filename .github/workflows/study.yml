@@ -12,4 +12,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: ITER=4000 node scripts/optimize-model.mjs
+      - run: SRC=delta ITER=2500 node scripts/optimize-model.mjs
