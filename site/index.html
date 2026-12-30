@@ -1811,10 +1811,10 @@ function chPanels(I){
   const D = decs(sel), day = i => Math.floor(I.t[i] / 86400) !== Math.floor(I.t[i - 1] / 86400);
   const oiCh = i => { const j = i - 20; return nn(I.oiUsd[i]) && j >= 0 && nn(I.oiUsd[j]) && I.oiUsd[j] ? (I.oiUsd[i] / I.oiUsd[j] - 1) * 100 : null; };
   const P = [
-    {id: "price", h: 340, title: "PRICE · DONCHIAN 20", candles: true, band: {u: I.dHi, l: I.dLo, f0: "rgba(45,212,191,.10)", f1: "rgba(45,212,191,.04)"}, fmtY: v => anPx(v),
-      lines: [{a: I.dHi, col: "rgba(45,212,191,.9)", w: 1.2, dot: false}, {a: I.dLo, col: "rgba(45,212,191,.9)", w: 1.2, dot: false},
+    {id: "price", h: 340, title: "PRICE · EMA 20 / 50 / 200", candles: true, fmtY: v => anPx(v),
+      lines: [
         {a: I.e20, col: "#38bdf8", w: 1.2, dot: false}, {a: I.e50, col: "#facc15", w: 1.2, dot: false}, {a: I.e200, col: "#f472b6", w: 1.5, dot: false}],
-      head: i => `close ${anPx(I.c[i])} · Donchian ${anPx(I.dLo[i])} – ${anPx(I.dHi[i])} · EMA 20 ${anPx(I.e20[i])} · 50 ${anPx(I.e50[i])} · 200 ${nn(I.e200[i]) ? anPx(I.e200[i]) : "—"}`},
+      head: i => `close ${anPx(I.c[i])} · EMA 20 ${anPx(I.e20[i])} · 50 ${anPx(I.e50[i])} · 200 ${nn(I.e200[i]) ? anPx(I.e200[i]) : "—"}`},
     {id: "adx", h: 160, title: "ADX 14 · DMI", lines: [{a: I.adx, col: "#f8fafc", w: 2}, {a: I.pdi, col: COL.ok, w: 1.6}, {a: I.mdi, col: COL.stop, w: 1.6}], guides: [20, 25, 40],
       zones: [{from: 25, to: 100, col: "rgba(34,211,238,.06)"}], head: i => `ADX ${fmt(I.adx[i], 0)} · +DI ${fmt(I.pdi[i], 0)} · −DI ${fmt(I.mdi[i], 0)}${nn(I.adx[i]) ? (I.adx[i] >= 25 ? " · trending " + (I.pdi[i] >= I.mdi[i] ? "up" : "down") : " · no strong trend") : ""}`},
     {id: "rsi", h: 150, title: "RSI 14", lines: [{a: I.rsi, col: COL.sky, w: 2, glow: true}], fixed: [0, 100], guides: [30, 50, 70],
@@ -1842,7 +1842,7 @@ function rCharts(force){
     if (!I){ body.innerHTML = tfRow(anTf) + waitMsg(r); return; }
     const P = chPanels(I);
     body.innerHTML = tfRow(anTf) + `
-      <div class="legend"><span><i style="background:${COL.white}"></i>Close</span><span><i style="background:#2dd4bf"></i>Donchian 20 (20-bar high and low)</span><span><i style="background:#38bdf8"></i>EMA 20</span><span><i style="background:#facc15"></i>EMA 50</span><span><i style="background:#f472b6"></i>EMA 200</span>
+      <div class="legend"><span><i style="background:${COL.white}"></i>Close</span><span><i style="background:#38bdf8"></i>EMA 20</span><span><i style="background:#facc15"></i>EMA 50</span><span><i style="background:#f472b6"></i>EMA 200</span>
         <span><i style="background:${COL.ok}"></i>+DI</span><span><i style="background:${COL.stop}"></i>−DI</span><span><i style="background:${COL.violet}"></i>ATR</span><span><i style="background:#2dd4bf"></i>Open interest</span></div>
       <div class="chtools"><button type="button" data-ch="left">‹‹</button><button type="button" data-ch="out">−</button><button type="button" data-ch="in">+</button>
         <button type="button" data-ch="right">››</button><button type="button" data-ch="latest">Latest</button><button type="button" data-ch="all">All</button>
